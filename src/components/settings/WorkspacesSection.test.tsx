@@ -47,7 +47,13 @@ it('requires explicit activation before exposing the other workspace controls', 
 it('shows controls for the open notebook and saves the Personal colour', async () => {
   render(view('personal', true))
   expect(screen.getByText('Sync controls')).toBeInTheDocument()
+  const color = screen.getByRole('button', { name: /^Change Personal color/ })
+  expect(screen.queryByRole('radio', { name: 'Green' })).toBeNull()
+  fireEvent.click(color)
   expect(screen.getByRole('radio', { name: 'Green' })).toBeChecked()
   fireEvent.click(screen.getByRole('radio', { name: 'Purple' }))
   await waitFor(() => expect(updatePersonalColor).toHaveBeenCalledWith('purple'))
+  fireEvent.keyDown(screen.getByRole('radio', { name: 'Purple' }), { key: 'Escape' })
+  expect(color).toHaveFocus()
+  expect(color).toHaveAttribute('aria-expanded', 'false')
 })

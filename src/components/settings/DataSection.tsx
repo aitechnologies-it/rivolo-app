@@ -19,7 +19,7 @@ type DataSectionProps = {
   onExport: () => void | Promise<void>
   onRestored: () => Promise<void> | void
   cloudHistory?: CloudVersionHistory | null
-  // AIT workspaces: the notebook these actions use, by name.
+  // Name the affected notebook in the restore confirmation.
   targetName?: string | null
   // From All no notebook is implied; the person picks one first.
   chooseTarget?: { options: { id: string; name: string }[]; onChoose: (id: string) => void } | null
@@ -99,7 +99,7 @@ export default function DataSection({
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
-      <h2 className="text-lg font-bold text-slate-700">{targetName ? `Data · ${targetName}` : 'Data'}</h2>
+      <h2 className="text-lg font-bold text-slate-700">Data</h2>
       {chooseTarget ? (
         <>
           <p className="mt-1 text-sm text-slate-600">

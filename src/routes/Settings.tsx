@@ -786,12 +786,6 @@ function NotebookSettings({
               <>
                 {syncBlock}
                 <NotebookDataSettings workspaceId={settingsWorkspaceId} role={settingsRole} />
-                <Link
-                  to="/settings#settings-agent-access"
-                  className="flex min-h-14 items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
-                >
-                  External agent access <span className="text-xl text-slate-400" aria-hidden="true">›</span>
-                </Link>
               </>
             ) : <p role="status" className="text-sm text-slate-500">Loading notebook settings…</p>}
           </WorkspacesSection>
@@ -816,7 +810,7 @@ export default function Settings() {
   const workspaceView = useWorkspaceStore((state) => state.view)
   const detailRole = requestedRole === 'personal' || requestedRole === 'team'
     ? requestedRole
-    : workspaceDeepLinks.includes(location.hash) && workspaceView !== 'all' ? workspaceView : null
+    : workspaceView !== 'all' ? workspaceView : null
   const [online, setOnline] = useState(navigator.onLine)
   const [workspaceCandidates, setWorkspaceCandidates] =
     useState<Record<AgentAccessWorkspaceRole, WorkspaceAgentCandidate> | null>(null)

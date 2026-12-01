@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { buttonPrimary } from '../../lib/ui'
 import { SYNC_PROVIDER_LABELS } from '../../lib/syncState'
@@ -9,7 +9,8 @@ import {
   type WorkspaceRole,
 } from '../../lib/workspaceRuntime'
 import { PERSONAL_COLORS, workspaceIdForRole } from '../../lib/workspaceRegistry'
-import { WORKSPACE_LABELS, workspaceTone } from '../../lib/workspacePresentation'
+import { WORKSPACE_LABELS } from '../../lib/workspacePresentation'
+import WorkspaceBadge from '../workspaces/WorkspaceBadge'
 
 const COLOR_NAMES: Record<PersonalColor, string> = {
   green: 'Green',
@@ -56,23 +57,14 @@ const useRowStatuses = (refreshKey: unknown) => {
   return statuses
 }
 
-const Dot = ({ tone }: { tone: string }) => (
-  <span
-    aria-hidden="true"
-    data-tone={tone}
-    className="workspace-tone h-3 w-3 shrink-0 rounded-full border border-[var(--ws-ring)] bg-[var(--ws-ink)]"
-  />
-)
-
 type PersonalPaletteProps = { value: PersonalColor; onChange: (color: PersonalColor) => void }
 
 const PersonalPalette = ({ value, onChange }: PersonalPaletteProps) => {
   const name = useId()
   return (
     <fieldset>
-      <legend className="text-sm font-semibold text-slate-700">Workspace color</legend>
-      <p className="mt-1 text-xs text-slate-500">Shown on the Personal badge and its tags in All. Team is always blue.</p>
-      <div className="mt-2 flex flex-wrap gap-1">
+      <legend className="sr-only">Personal badge color</legend>
+      <div className="flex flex-wrap gap-1">
         {PERSONAL_COLORS.map((color) => (
           <label
             key={color}
@@ -133,72 +125,97 @@ export default function WorkspacesSection({ role, refreshKey, readyToEdit, onAct
   const [colorError, setColorError] = useState(false)
   const [switchError, setSwitchError] = useState<WorkspaceRole | null>(null)
 
-  if (!role) {
-    return (
-      <section aria-label="Workspaces" className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        {(['personal', 'team'] as const).map((item) => (
-          <Link
-            key={item}
-            to={workspaceUrl(item)}
-            className="group grid min-h-[84px] grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-500 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:px-5"
-          >
-            <span className="row-span-2 grid h-10 w-10 place-items-center rounded-xl bg-slate-100 sm:row-span-1">
-              <Dot tone={workspaceTone(item, personalColor)} />
-            </span>
-            <span>
-              <span className="block text-base font-semibold text-slate-700">{titleFor(item)}</span>
-              <span className="block text-sm text-slate-500">{descriptionFor(item)}</span>
-            </span>
-            <span className="col-start-2 row-start-2 sm:col-start-3 sm:row-start-1"><WorkspaceStatus status={statuses[item]} /></span>
-            <span className="col-start-3 row-span-2 row-start-1 text-2xl leading-none text-slate-400 sm:col-start-4 sm:row-span-1" aria-hidden="true">›</span>
-          </Link>
-        ))}
-      </section>
-    )
-  }
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const paletteId = useId()
+  const colorButton = useRef<HTMLButtonElement>(null)
 
   return (
-    <section className="space-y-4" aria-labelledby={`settings-workspace-${role}`}>
-      <div>
-        <Link to="/settings" className="inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-medium text-[var(--theme-accent-text)] hover:underline">
-          <span aria-hidden="true">‹</span> Workspaces
-        </Link>
-        <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <span className="grid h-11 w-11 place-items-center rounded-xl border border-slate-200 bg-white">
-              <Dot tone={workspaceTone(role, personalColor)} />
-            </span>
-            <div>
-              <h2 id={`settings-workspace-${role}`} tabIndex={-1} className="text-xl font-bold text-slate-700">{titleFor(role)}</h2>
-              <p className="text-sm text-slate-500">{descriptionFor(role)}</p>
+    <section aria-label="Workspaces" className="space-y-4">
+      <div className="divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white shadow-sm">
+        {(['personal', 'team'] as const).map((item) => {
+          const selected = role === item
+          return (
+            <div
+              key={item}
+              className={`first:rounded-t-2xl last:rounded-b-2xl ${selected ? 'bg-[var(--theme-accent-soft)]' : ''}`}
+              onKeyDown={(event) => {
+                if (item === 'personal' && paletteOpen && event.key === 'Escape') {
+                  event.stopPropagation()
+                  setPaletteOpen(false)
+                  colorButton.current?.focus()
+                }
+              }}
+            >
+              <div className="flex items-center gap-1 px-2 sm:px-3">
+                {item === 'personal' ? (
+                  <button
+                    ref={colorButton}
+                    type="button"
+                    className="flex min-h-11 min-w-11 items-center justify-center gap-0.5 rounded-lg text-slate-500 hover:bg-[var(--theme-surface-strong)] focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
+                    aria-label={`Change Personal color (${COLOR_NAMES[personalColor]})`}
+                    aria-expanded={paletteOpen}
+                    aria-controls={paletteId}
+                    title="Change Personal color"
+                    onClick={() => setPaletteOpen((open) => !open)}
+                  >
+                    <WorkspaceBadge view={item} personalColor={personalColor} />
+                    <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
+                      <path d="m1 3 3 3 3-3" fill="none" stroke="currentColor" />
+                    </svg>
+                  </button>
+                ) : (
+                  <span className="grid min-h-11 min-w-11 shrink-0 place-items-center">
+                    <WorkspaceBadge view={item} personalColor={personalColor} />
+                  </span>
+                )}
+                <Link
+                  to={workspaceUrl(item)}
+                  replace
+                  aria-current={selected ? 'true' : undefined}
+                  className="flex min-h-[68px] min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg px-2 py-2 hover:bg-[var(--theme-surface-strong)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-500"
+                >
+                  <span>
+                    <span className="block text-base font-semibold text-slate-700">{titleFor(item)}</span>
+                    <span className="block text-sm text-slate-500">{descriptionFor(item)}</span>
+                  </span>
+                  <WorkspaceStatus status={statuses[item]} />
+                </Link>
+              </div>
+              {item === 'personal' && (
+                <div
+                  id={paletteId}
+                  hidden={!paletteOpen}
+                  className="border-t border-slate-200 px-3 py-2"
+                >
+                  <PersonalPalette value={personalColor} onChange={(color) => {
+                    setColorError(false)
+                    void updatePersonalColor(color).catch(() => setColorError(true))
+                  }} />
+                  {colorError && <p role="alert" className="text-sm text-rose-600">Could not save the color. Try again.</p>}
+                </div>
+              )}
             </div>
-          </div>
-          <WorkspaceStatus status={statuses[role]} />
-        </div>
+          )
+        })}
       </div>
-      {readyToEdit ? children : (
-        <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <h3 className="font-semibold text-slate-700">Manage {titleFor(role)}</h3>
-          <p className="text-sm text-slate-600">Open {titleFor(role)} in the timeline to manage its sync and notes.</p>
-          <button type="button" className={`${buttonPrimary} min-h-11`} disabled={switching} onClick={() => {
-            setSwitchError(null)
-            void onActivate(role).then((opened) => {
-              if (!opened) setSwitchError(role)
-            }, () => setSwitchError(role))
-          }}>
-            {switching ? 'Opening workspace…' : `Switch to ${titleFor(role)}`}
-          </button>
-          {switchError === role && <p role="alert" className="text-sm text-rose-600">Could not open {titleFor(role)}. Try again.</p>}
-        </div>
-      )}
-      {role === 'personal' && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <PersonalPalette value={personalColor} onChange={(color) => {
-            setColorError(false)
-            void updatePersonalColor(color).catch(() => setColorError(true))
-          }} />
-          {colorError && <p role="alert" className="text-sm text-rose-600">Could not save the color. Try again.</p>}
-        </div>
+      {role && (
+        <section className="space-y-3" aria-labelledby={`settings-workspace-${role}`}>
+          <h2 id={`settings-workspace-${role}`} tabIndex={-1} className="scroll-mt-24 text-lg font-bold text-slate-700">{titleFor(role)}</h2>
+          {readyToEdit ? children : (
+            <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <p className="text-sm text-slate-600">Open {titleFor(role)} in the timeline to manage its sync and notes.</p>
+              <button type="button" className={`${buttonPrimary} min-h-11`} disabled={switching} onClick={() => {
+                setSwitchError(null)
+                void onActivate(role).then((opened) => {
+                  if (!opened) setSwitchError(role)
+                }, () => setSwitchError(role))
+              }}>
+                {switching ? 'Opening workspace…' : `Switch to ${titleFor(role)}`}
+              </button>
+              {switchError === role && <p role="alert" className="text-sm text-rose-600">Could not open {titleFor(role)}. Try again.</p>}
+            </div>
+          )}
+        </section>
       )}
     </section>
   )
