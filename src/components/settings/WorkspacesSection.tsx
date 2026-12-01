@@ -108,8 +108,8 @@ const workspaceUrl = (role: WorkspaceRole) => `/settings?workspace=${role}`
 function WorkspaceStatus({ status }: { status?: RowStatus }) {
   if (!status) return null
   return (
-    <span className={`inline-flex w-fit max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
-      status.connected ? 'bg-green-100 text-green-800' : 'bg-slate-100 text-slate-600'
+    <span className={`inline-flex w-fit max-w-full items-center gap-1.5 text-xs font-medium ${
+      status.connected ? 'text-green-800' : 'text-slate-600'
     }`}>
       <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
       {status.text}
@@ -151,7 +151,7 @@ export default function WorkspacesSection({ role, refreshKey, readyToEdit, onAct
                   <button
                     ref={colorButton}
                     type="button"
-                    className="flex min-h-11 min-w-11 items-center justify-center gap-0.5 rounded-lg text-slate-500 hover:bg-[var(--theme-surface-strong)] focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
+                    className="flex min-h-11 min-w-11 items-center justify-center gap-0.5 rounded-lg text-slate-500 hover:text-[var(--theme-accent-muted-text)] focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
                     aria-label={`Change Personal color (${COLOR_NAMES[personalColor]})`}
                     aria-expanded={paletteOpen}
                     aria-controls={paletteId}
@@ -172,10 +172,10 @@ export default function WorkspacesSection({ role, refreshKey, readyToEdit, onAct
                   to={workspaceUrl(item)}
                   replace
                   aria-current={selected ? 'true' : undefined}
-                  className="flex min-h-[68px] min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg px-2 py-2 hover:bg-[var(--theme-surface-strong)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-500"
+                  className="group flex min-h-[68px] min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg px-2 py-2 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-500"
                 >
                   <span>
-                    <span className="block text-base font-semibold text-slate-700">{titleFor(item)}</span>
+                    <span className="block text-base font-semibold text-slate-700 group-hover:underline">{titleFor(item)}</span>
                     <span className="block text-sm text-slate-500">{descriptionFor(item)}</span>
                   </span>
                   <WorkspaceStatus status={statuses[item]} />
