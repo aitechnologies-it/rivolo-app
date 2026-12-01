@@ -64,7 +64,7 @@ const PersonalPalette = ({ value, onChange }: PersonalPaletteProps) => {
   return (
     <fieldset>
       <legend className="sr-only">Personal badge color</legend>
-      <div className="flex flex-wrap gap-1">
+      <div className="grid w-fit max-w-full grid-cols-2 gap-1">
         {PERSONAL_COLORS.map((color) => (
           <label
             key={color}
