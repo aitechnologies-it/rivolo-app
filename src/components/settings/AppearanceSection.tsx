@@ -128,6 +128,7 @@ export default function AppearanceSection({
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
       <h2 className="text-lg font-bold text-slate-700">Appearance</h2>
+      <p className="mt-1 text-sm text-slate-500">Applies to this device.</p>
       <div className="mt-2 divide-y divide-slate-200">
         {/* The installed icon and name. In the AIT build the in-app branding
             follows the open workspace, so this is only a device choice. */}
@@ -150,7 +151,7 @@ export default function AppearanceSection({
                     onChange={() => onAppIdentityChange(option)}
                     className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                   />
-                  <img src={choice.icon} alt="" className="h-12 w-12 shrink-0 rounded-xl border border-slate-200" />
+                  <img src={choice.icon} alt="" className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 sm:h-12 sm:w-12" />
                   <span className="min-w-0 text-sm font-semibold text-slate-700">{choice.name}</span>
                 </label>
               )

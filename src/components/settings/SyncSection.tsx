@@ -21,6 +21,8 @@ export type SyncProviderSummary = {
 type SyncSectionProps = {
   // Inside a workspace row, the provider list renders without its own card.
   embedded?: boolean
+  recommendedProvider?: SyncProviderId | null
+  setup?: React.ReactNode
   isTeamWorkspace?: boolean
   activeProvider: SyncProviderId | null
   provider: SyncProviderId
@@ -71,6 +73,8 @@ const inputClass =
 
 export default function SyncSection({
   embedded = false,
+  recommendedProvider,
+  setup,
   isTeamWorkspace = false,
   activeProvider,
   provider,
@@ -188,9 +192,9 @@ export default function SyncSection({
     </button>
   )
 
-  const renderProviderRows = () => (
+  const renderProviderRows = (rows: readonly SyncProviderId[]) => (
     <div className="space-y-2">
-      {providers.map((id) => {
+      {rows.map((id) => {
         const rowSummary = summaries[id]
         const isSelected = id === provider
         const rowLabel = SYNC_PROVIDER_LABELS[id]
@@ -198,6 +202,7 @@ export default function SyncSection({
           <AccordionRow
             key={id}
             label={rowLabel}
+            summary={recommendedProvider !== undefined && rowSummary.connected && (!isSelected || collapsed) ? `Last sync: ${rowSummary.lastSync}` : undefined}
             badgeText={rowSummary.connected ? 'Connected' : 'Not connected'}
             badgeClass={
               rowSummary.connected ? 'bg-green-200 text-green-800' : 'bg-slate-200 text-slate-600'
@@ -223,13 +228,16 @@ export default function SyncSection({
                   </div>
                 )}
                 {advanced && (
-                  <div className="grid gap-2 text-xs text-slate-500 sm:grid-cols-2">
-                    <div className="min-w-0 break-words">{provider === 'onedrive' || daily ? 'Folder' : 'File'}: {summary.target || '—'}</div>
-                    <div className="min-w-0 break-all">Remote version: {summary.remoteVersion}</div>
-                    <div>Local changes: {summary.dirty ? 'Not synced' : 'Synced'}</div>
-                    <div>Network: {online ? 'Online' : 'Offline'}</div>
-                    <div>Tab sync: {syncTabStatus}</div>
-                  </div>
+                  <details>
+                    <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-slate-600">Sync details</summary>
+                    <div className="grid gap-2 text-xs text-slate-500 sm:grid-cols-2">
+                      <div className="min-w-0 break-words">{provider === 'onedrive' || daily ? 'Folder' : 'File'}: {summary.target || '—'}</div>
+                      <div className="min-w-0 break-all">Remote version: {summary.remoteVersion}</div>
+                      <div>Local changes: {summary.dirty ? 'Not synced' : 'Synced'}</div>
+                      <div>Network: {online ? 'Online' : 'Offline'}</div>
+                      <div>Tab sync: {syncTabStatus}</div>
+                    </div>
+                  </details>
                 )}
 
                 {syncPaused && (
@@ -415,27 +423,29 @@ export default function SyncSection({
     </div>
   )
 
-  return (
-    embedded ? (
-      <div className="space-y-2">
-        {advanced && (
-          <p className="text-xs text-slate-500">
-            Only the active provider syncs this notebook. Connected providers remain available when you switch.
-          </p>
-        )}
-        {renderProviderRows()}
-      </div>
-    ) : (
-    <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
-      <div>
-        <h2 className="text-lg font-bold text-slate-700">Cloud sync</h2>
-        <p className="mt-1 text-xs text-slate-500">
-          Only the active provider auto-syncs. Connected providers remain available when you switch.
-        </p>
-      </div>
+  const primary = activeProvider ?? recommendedProvider
+  const alternateProviders = providers.filter((id) => id !== primary)
+  const groupedProviderRows = recommendedProvider === undefined ? renderProviderRows(providers) : (
+    <div className="space-y-2">
+      {primary && providers.includes(primary) && renderProviderRows([primary])}
+      {alternateProviders.length > 0 && (
+        <details open={openRequest > 0 && alternateProviders.includes(provider) ? true : undefined}>
+          <summary className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg text-sm font-medium text-[var(--theme-accent-muted-text)]">
+            <span aria-hidden="true">+</span> <span>Other cloud providers</span>
+          </summary>
+          {renderProviderRows(alternateProviders)}
+        </details>
+      )}
+    </div>
+  )
 
-      <div className="mt-4">{renderProviderRows()}</div>
+  return embedded ? groupedProviderRows : (
+    <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
+      <h2 className="text-lg font-bold text-slate-700">Cloud sync</h2>
+      <div className="mt-3 space-y-3">
+        {setup}
+        {groupedProviderRows}
+      </div>
     </section>
-    )
   )
 }

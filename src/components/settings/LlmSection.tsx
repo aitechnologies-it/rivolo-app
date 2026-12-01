@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   ANTHROPIC_EFFORT_LEVELS,
   GEMINI_THINKING_LEVELS,
@@ -43,7 +44,7 @@ type LlmSectionProps = {
   allowWebSearch: boolean
   settingsError: string | null
   advanced?: boolean
-  onShowAdvancedProviders?: () => void
+  groupProviders?: boolean
   onSelectProvider: (provider: LlmProviderId) => void | Promise<void>
   onSaveProviderSettings: (
     provider: LlmProviderId,
@@ -91,7 +92,7 @@ export default function LlmSection({
   allowWebSearch,
   settingsError,
   advanced = false,
-  onShowAdvancedProviders,
+  groupProviders = false,
   onSelectProvider,
   onSaveProviderSettings,
   onSaveProviderKey,
@@ -114,52 +115,63 @@ export default function LlmSection({
     setLanguageDraft(null)
   }
 
+  const directReady = isProviderReady(provider, providerSettings, llmSecrets)
+  const showManagedFirst = Boolean(aitAssistant && (aitAssistant.active || !directReady))
+  const managedRow = aitAssistant && <AitAssistantRow
+    assistant={aitAssistant}
+    onlyProvider={groupProviders && !directReady}
+    isOpen={expanded === 'ait-assistant'}
+    onToggle={() => {
+      setExpanded((current) => current === 'ait-assistant' ? null : 'ait-assistant')
+      setStatus(null)
+    }}
+    status={status}
+    setStatus={setStatus}
+  />
+  const renderProvider = (id: LlmProviderId) => (
+    <ProviderRow
+      key={id}
+      id={id}
+      advanced={advanced}
+      isActive={!aitAssistant?.active && id === provider}
+      isOpen={expanded === id}
+      onToggle={() => {
+        setExpanded((current) => (current === id ? null : id))
+        setStatus(null)
+      }}
+      providerSettings={providerSettings}
+      llmSecrets={llmSecrets}
+      allowWebSearch={allowWebSearch}
+      status={status}
+      setStatus={setStatus}
+      onSelectProvider={onSelectProvider}
+      onSaveProviderSettings={onSaveProviderSettings}
+      onSaveProviderKey={onSaveProviderKey}
+      onClearProviderKey={onClearProviderKey}
+      onAllowWebSearchChange={onAllowWebSearchChange}
+    />
+  )
+
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
-      <h2 className="text-lg font-bold text-slate-700">LLM Provider</h2>
+      <h2 className="text-lg font-bold text-slate-700">{groupProviders ? 'Chat in Rivolo' : 'LLM Provider'}</h2>
+      {groupProviders && <p className="mt-1 text-sm text-slate-500">Saved on this device.</p>}
       <div className="mt-3 space-y-2">
-        {aitAssistant && <AitAssistantRow
-          assistant={aitAssistant}
-          onlyProvider={Boolean(onShowAdvancedProviders)}
-          isOpen={expanded === 'ait-assistant'}
-          onToggle={() => {
-            setExpanded((current) => current === 'ait-assistant' ? null : 'ait-assistant')
-            setStatus(null)
-          }}
-          status={status}
-          setStatus={setStatus}
-        />}
-        {!onShowAdvancedProviders && LLM_PROVIDER_IDS.map((id) => (
-          <ProviderRow
-            key={id}
-            id={id}
-            advanced={advanced}
-            isActive={!aitAssistant?.active && id === provider}
-            isOpen={expanded === id}
-            onToggle={() => {
-              setExpanded((current) => (current === id ? null : id))
-              setStatus(null)
-            }}
-            providerSettings={providerSettings}
-            llmSecrets={llmSecrets}
-            allowWebSearch={allowWebSearch}
-            status={status}
-            setStatus={setStatus}
-            onSelectProvider={onSelectProvider}
-            onSaveProviderSettings={onSaveProviderSettings}
-            onSaveProviderKey={onSaveProviderKey}
-            onClearProviderKey={onClearProviderKey}
-            onAllowWebSearchChange={onAllowWebSearchChange}
-          />
-        ))}
-        {!aitAssistant && onShowAdvancedProviders && (
-          <p className="text-xs text-slate-500">AIT OpenAI is unavailable on this deployment.</p>
-        )}
-        {onShowAdvancedProviders && (!aitAssistant || (!aitAssistant.active && isProviderReady(provider, providerSettings, llmSecrets))) && (
-          <button type="button" className={`${buttonSecondary} min-h-11`} onClick={onShowAdvancedProviders}>
-            {aitAssistant ? 'Manage active LLM provider in Advanced' : 'Open Advanced providers'}
-          </button>
-        )}
+        {groupProviders ? <>
+          {showManagedFirst ? managedRow : renderProvider(provider)}
+          <details>
+            <summary className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg text-sm font-medium text-[var(--theme-accent-muted-text)]">
+              <span aria-hidden="true">+</span> <span>Other AI providers</span>
+            </summary>
+            <div className="space-y-2">
+              {!showManagedFirst && managedRow}
+              {LLM_PROVIDER_IDS.filter((id) => showManagedFirst || id !== provider).map(renderProvider)}
+            </div>
+          </details>
+        </> : <>
+          {managedRow}
+          {LLM_PROVIDER_IDS.map(renderProvider)}
+        </>}
       </div>
 
       {advanced && (
@@ -290,9 +302,9 @@ function AitAssistantRow({ assistant, onlyProvider, isOpen, onToggle, status, se
             void onSelect().catch(() => setStatus({ kind: 'error', message: 'Could not select AIT OpenAI.' }))
           }}
         >Use AIT OpenAI</button>}
-      </> : <a className="inline-flex min-h-11 items-center text-sm font-medium text-[var(--theme-accent-text)] underline" href="#settings-sync">
+      </> : <Link className="inline-flex min-h-11 items-center text-sm font-medium text-[var(--theme-accent-text)] underline" to="/settings#settings-sync">
         Connect OneDrive with your AIT work email
-      </a>}
+      </Link>}
       {status && <p role="status" className="text-sm text-[var(--theme-text-soft)]">{status.message}</p>}
     </AccordionRow>
   )

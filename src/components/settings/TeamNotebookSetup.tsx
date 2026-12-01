@@ -65,7 +65,7 @@ export default function TeamNotebookSetup({ notebook, online }: TeamNotebookSetu
   }
 
   return (
-    <div className="space-y-3 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-soft)] p-3">
+    <div className="space-y-3 rounded-xl bg-[var(--theme-surface-soft)] p-3">
       <div>
         <p className="text-sm font-semibold text-slate-700">{notebook?.label ?? 'Team notebook'}</p>
         <p className="mt-1 text-sm text-slate-600">

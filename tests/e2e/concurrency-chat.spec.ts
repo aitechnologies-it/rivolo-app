@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Locator } from 'playwright/test'
+import { hasWorkspaces, openAssistantSettings, openWorkspaceSettings } from './helpers/settings'
 import { downloadArchive } from './helpers/archive'
 import { readPersistedContent, waitForPersistedContent } from './helpers/persisted'
 import { createFixtureProvider } from './helpers/fixtureProvider'
@@ -123,7 +124,8 @@ async function configure(page: Page, url: string, origin: string) {
     const providers = JSON.parse(saved.settings['llm.providers'] ?? '{}') as Record<string, unknown>
     return Boolean(providers['openai-compatible'])
   })
-  await page.getByRole('button', { name: 'Advanced', exact: true }).click()
+  await openAssistantSettings(page)
+  await page.getByText('Other AI providers', { exact: true }).click()
   await page.getByRole('button', { name: /OpenAI-compatible/, exact: false }).click()
   await page.getByLabel('Base URL', { exact: true }).fill(url)
   await page.getByLabel('Base URL', { exact: true }).press('Enter')
@@ -262,6 +264,7 @@ test('J6: actual streamed chat preserves a reader, follows reflow, navigates gro
     await expect(note(page)).not.toContainText('Forbidden literal mutation')
     if (mobile(page)) await page.getByRole('button', { name: /^Menu(?:,|$)/ }).click()
     await page.getByRole('link', { name: 'Settings', exact: true }).click()
+    if (await hasWorkspaces(page)) await openWorkspaceSettings(page, 'Personal')
     const archive = await downloadArchive(page)
     expect(archive.split('Requested safe note').length - 1).toBe(1)
     expect(archive).toContain(original)

@@ -146,7 +146,7 @@ export default function AppShell() {
   const setupNotices = attentionLoaded
     ? getSetupNotices({
         aiNeedsSetup: managedAssistant ? !aitAssistant.expiresAt : !directAssistantReady,
-        aiSetup: fixedWorkspacesEnabled() ? (aitAssistant.model && aitAssistantChoice !== 'custom' ? 'onedrive' : 'advanced') : undefined,
+        aiSetup: fixedWorkspacesEnabled() ? (aitAssistant.model && aitAssistantChoice !== 'custom' ? 'onedrive' : undefined) : undefined,
         syncNeedsSetup: activeProvider === null && (workspaceStatus !== 'ready' || workspaceView === 'team'),
         dismissed: dismissedSetupNotices,
         syncNotice: workspaceStatus === 'ready' ? 'team' : 'default',

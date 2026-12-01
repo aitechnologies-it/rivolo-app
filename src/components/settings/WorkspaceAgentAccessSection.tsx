@@ -175,7 +175,7 @@ export default function WorkspaceAgentAccessSection({
             Agent access
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            Connect AI assistants to Personal and Team with one MCP endpoint.
+            Choose which notebooks external tools can access.
           </p>
         </div>
         <span
@@ -272,11 +272,9 @@ export default function WorkspaceAgentAccessSection({
                     {rowBadge.text}
                   </span>
                 </div>
-                <p className="mt-1 break-words text-xs text-slate-600">
-                  {member && !candidate.ready
-                    ? profileSummaryLine(member.profile)
-                    : candidateSummaryLine(candidate)}
-                </p>
+                {(candidate.ready || candidate.provider) && (
+                  <p className="mt-1 break-words text-xs text-slate-600">{candidateSummaryLine(candidate)}</p>
+                )}
                 {member && !matched && (
                   <p className="mt-1 break-words text-xs text-amber-800">
                     Agent access currently uses {profileSummaryLine(member.profile)}.
@@ -444,26 +442,29 @@ export default function WorkspaceAgentAccessSection({
       {view.state === 'enabled' && tokenOwnerKey && (
         <div className="mt-4 space-y-4 border-t border-slate-200 pt-4">
           {advanced && (
-            <dl className="grid gap-2 text-xs text-slate-600 sm:grid-cols-2">
-              {view.connectionId && (
-                <div className="min-w-0">
-                  <dt className="font-semibold text-slate-500">Connection ID</dt>
-                  <dd className="break-all">{view.connectionId}</dd>
-                </div>
-              )}
-              {(view.members?.length ? view.members : [{ role: null, profile: view.profile }]).map(
-                (entry) => (
-                  <div key={entry.profile.profileId} className="min-w-0">
-                    <dt className="font-semibold text-slate-500">
-                      {entry.role ? `${WORKSPACE_LABELS[entry.role].name} profile` : 'Profile ID'}
-                    </dt>
-                    <dd className="break-all">
-                      {agentAccessTargetLabel(entry.profile)} ({entry.profile.profileId})
-                    </dd>
+            <details>
+              <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-slate-600">Connection details</summary>
+              <dl className="grid gap-2 text-xs text-slate-600 sm:grid-cols-2">
+                {view.connectionId && (
+                  <div className="min-w-0">
+                    <dt className="font-semibold text-slate-500">Connection ID</dt>
+                    <dd className="break-all">{view.connectionId}</dd>
                   </div>
-                ),
-              )}
-            </dl>
+                )}
+                {(view.members?.length ? view.members : [{ role: null, profile: view.profile }]).map(
+                  (entry) => (
+                    <div key={entry.profile.profileId} className="min-w-0">
+                      <dt className="font-semibold text-slate-500">
+                        {entry.role ? `${WORKSPACE_LABELS[entry.role].name} profile` : 'Profile ID'}
+                      </dt>
+                      <dd className="break-all">
+                        {agentAccessTargetLabel(entry.profile)} ({entry.profile.profileId})
+                      </dd>
+                    </div>
+                  ),
+                )}
+              </dl>
+            </details>
           )}
 
           <AgentAccessTokensPanel
@@ -483,8 +484,8 @@ export default function WorkspaceAgentAccessSection({
 
       <div className="mt-4 space-y-3 border-t border-slate-200 pt-4">
         {advanced && (
-          <div>
-            <div className="text-xs font-semibold text-slate-500">MCP endpoint</div>
+          <details>
+            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-slate-600">MCP endpoint</summary>
             <div className="mt-1 flex flex-col gap-2 sm:flex-row">
               <code className="min-h-11 min-w-0 flex-1 break-all rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
                 {RIVOLO_MCP_ENDPOINT}
@@ -497,7 +498,7 @@ export default function WorkspaceAgentAccessSection({
                 Copy endpoint
               </button>
             </div>
-          </div>
+          </details>
         )}
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <button

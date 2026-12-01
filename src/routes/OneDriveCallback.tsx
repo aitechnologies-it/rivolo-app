@@ -40,7 +40,7 @@ export default function OneDriveCallback() {
         // The first-run setup returns to the timeline; Settings otherwise.
         const fromSetup = await finishOneDriveSetup(workspaceId, state, signIn.alsoConnected)
         setStatus('OneDrive connected. Redirecting...')
-        navigate(fromSetup ? '/' : '/settings', { replace: true })
+        navigate(fromSetup ? '/' : '/settings#settings-sync', { replace: true })
       } catch (err) {
         discardOneDriveSetup()
         setError(err instanceof Error ? err.message : 'OneDrive connect failed.')

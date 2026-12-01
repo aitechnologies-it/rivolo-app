@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { hasWorkspaces, openAssistantSettings } from './helpers/settings'
 import { test, expect, type Page } from 'playwright/test'
 import { connectDropbox } from './helpers/dropbox'
 
@@ -7,7 +8,8 @@ test.use({ serviceWorkers: 'block' })
 
 async function openAgentAccessPanel(page: Page) {
   const section = page.locator('#settings-agent-access')
-  if (await section.count()) {
+  if (await hasWorkspaces(page)) {
+    await openAssistantSettings(page)
     await section.scrollIntoViewIfNeeded()
     return { workspaceMode: true, root: section }
   }
@@ -78,7 +80,6 @@ test('J8: create, dismiss, reload, revoke and disable Agent access through actua
   await expect(page.getByLabel('New access token', { exact: true })).toHaveCount(0)
   await page.reload()
   if (!workspaceMode) {
-    await page.getByRole('button', { name: /^Dropbox / }).click()
     await page.getByText('Agent access', { exact: true }).click()
   }
   await expect(page.getByText('Browser agent token', { exact: true })).toBeVisible()

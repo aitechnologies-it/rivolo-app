@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { hasWorkspaces, openAssistantSettings, openSyncProvider, openWorkspaceSettings } from './helpers/settings'
 import { expect, test, type Page, type TestInfo } from 'playwright/test'
 import { connectDropbox } from './helpers/dropbox'
 
@@ -146,7 +147,7 @@ test('Personal Dropbox + Team OneDrive: one setup, OAuth consent, single PAT, an
   await connectDropbox(page)
 
   // Skip on single-notebook Rivolo builds where fixed workspaces are off.
-  test.skip((await page.locator('#settings-agent-access').count()) === 0, 'Single-notebook build')
+  test.skip(!(await hasWorkspaces(page)), 'Single-notebook build')
 
   // Use the canonical path that the Dropbox HTTP fixture returns.
   const personalSync = page.locator('#settings-sync')
@@ -156,21 +157,25 @@ test('Personal Dropbox + Team OneDrive: one setup, OAuth consent, single PAT, an
   await expect(saveDropboxPath).toBeDisabled()
 
   // Switch to Team and connect its OneDrive folder.
-  await page.locator('#settings-sync').getByRole('button', { name: /^Team/ }).click()
+  await openWorkspaceSettings(page, 'Team')
   await page.getByLabel('OneDrive folder link or path').fill('/Team test notebook')
   await page.getByRole('button', { name: 'Connect Team OneDrive', exact: true }).click()
-  await expect(page).toHaveURL(/\/settings$/)
-  await expect(page.locator('#settings-sync').getByRole('button', { name: /^Team/ })).toHaveAttribute('aria-expanded', 'true')
+  await expect(page).toHaveURL(/\/settings#settings-sync$/)
+  await expect(page.getByRole('heading', { name: 'Team', exact: true })).toBeVisible()
+  const screenshotDir = process.env.RIVOLO_TWO_WORKSPACE_SCREENSHOTS
+  if (screenshotDir) {
+    await expect(page.locator('#settings-sync').getByRole('button', { name: /^OneDrive .*Connected/ })).toBeVisible()
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.screenshot({ path: `${screenshotDir}/${testInfo.project.name}-team-connected.png`, scale: 'css' })
+  }
 
-  // Switch back to Basic settings: Agent access stays visible and ready for both notebooks.
-  await page.getByRole('button', { name: 'Basic', exact: true }).click()
+  await openAssistantSettings(page)
   const agentSection = page.locator('#settings-agent-access')
   const headerBadge = agentSection.locator('> div').first().locator('span').last()
   await expect(agentSection).toBeVisible()
   await expect(agentSection.getByLabel('Include Personal in Agent access')).toBeChecked()
   await expect(agentSection.getByLabel('Include Team in Agent access')).toBeChecked()
 
-  const screenshotDir = process.env.RIVOLO_TWO_WORKSPACE_SCREENSHOTS
   if (screenshotDir) {
     await agentSection.scrollIntoViewIfNeeded()
     await page.screenshot({ path: `${screenshotDir}/${testInfo.project.name}-mixed-before.png`, scale: 'css' })
@@ -312,7 +317,7 @@ test('Personal Dropbox + Team OneDrive: one setup, OAuth consent, single PAT, an
   expect((oauthWorkspaces.data?.workspaces as unknown[]).length).toBe(2)
 
   // Return to Settings and remove Team independently: Personal stays active on both PAT and OAuth.
-  await page.goto('/settings')
+  await page.goto('/settings?tab=assistant')
   page.once('dialog', (dialog) => dialog.accept())
   await activateButton(page, testInfo, 'Remove Team', agentSection)
   await expect(headerBadge).toHaveText('Personal only')
@@ -372,29 +377,20 @@ test('Same-account OneDrive folders: two distinct profiles, same-date reads, and
   await routeOneDriveBrowserAuthAndGraph(page)
 
   await page.goto('/settings')
-  await expect(page.getByRole('heading', { name: /^(Workspaces|Cloud sync)$/ })).toBeVisible()
-  test.skip((await page.locator('#settings-agent-access').count()) === 0, 'Single-notebook build')
+  test.skip(!(await hasWorkspaces(page)), 'Single-notebook build')
 
   // Connect Personal to OneDrive (/Rivolo -> personal-fixture-folder).
-  await page.getByRole('button', { name: /^OneDrive / }).click()
+  await openWorkspaceSettings(page, 'Personal')
+  await openSyncProvider(page, 'OneDrive')
   await page.getByRole('button', { name: 'Connect OneDrive', exact: true }).click()
-  await expect(page).toHaveURL(/\/settings$/)
+  await expect(page).toHaveURL(/\/settings#settings-sync$/)
+  await openAssistantSettings(page)
   await expect(page.locator('#settings-agent-access').getByLabel('Include Personal in Agent access')).toBeChecked()
 
   // Switch to Team and connect to OneDrive (/Team test notebook) under the same Microsoft account.
-  await page.evaluate(() => {
-    // Focus the folder field as soon as it opens, before the next paint.
-    const observer = new MutationObserver(() => {
-      const field = document.querySelector<HTMLInputElement>('#settings-sync form input[inputmode="url"]')
-      if (!field) return
-      observer.disconnect()
-      field.focus()
-    })
-    observer.observe(document.body, { childList: true, subtree: true })
-  })
-  await page.locator('#settings-sync').getByRole('button', { name: /^Team/ }).click()
+  await openWorkspaceSettings(page, 'Team')
   const teamFolder = page.getByLabel('OneDrive folder link or path')
-  await expect(teamFolder).toBeVisible()
+  await teamFolder.focus()
   await page.evaluate(() => new Promise<void>((resolve) => {
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
   }))
@@ -402,16 +398,15 @@ test('Same-account OneDrive folders: two distinct profiles, same-date reads, and
   await teamFolder.fill('/Team test notebook')
   await expect(teamFolder).toHaveValue('/Team test notebook')
   await page.getByRole('button', { name: 'Connect Team OneDrive', exact: true }).click()
-  await expect(page).toHaveURL(/\/settings$/)
+  await expect(page).toHaveURL(/\/settings#settings-sync$/)
 
+  await openAssistantSettings(page)
   const agentSection = page.locator('#settings-agent-access')
   const headerBadge = agentSection.locator('> div').first().locator('span').last()
   await expect(agentSection.getByLabel('Include Personal in Agent access')).toBeChecked()
   await expect(agentSection.getByLabel('Include Team in Agent access')).toBeChecked()
   await activateButton(page, testInfo, 'Enable Agent access', agentSection)
   await expect(headerBadge).toHaveText('Personal & Team')
-  const workspaces = page.getByRole('region', { name: 'Workspaces' })
-  await expect(workspaces.getByText('Agent access is enabled for Team.')).toHaveCount(0)
   const tokenName = agentSection.getByRole('textbox', { name: 'Token name', exact: true })
   await expect(agentSection.getByText('No access tokens yet.')).toBeVisible()
   await tokenName.fill('Same-account OneDrive PAT')
@@ -423,17 +418,11 @@ test('Same-account OneDrive folders: two distinct profiles, same-date reads, and
     }
   })
 
-  const teamRow = workspaces.getByRole('button', { name: /^Team/ })
-  await activateButton(page, testInfo, /^Team/, workspaces)
-  await expect(teamRow).toHaveAttribute('aria-expanded', 'false')
-  await activateButton(page, testInfo, /^Team/, workspaces)
-  await expect(teamRow).toHaveAttribute('aria-expanded', 'true')
-  await activateButton(page, testInfo, /^Personal/, workspaces)
-  await expect(workspaces.getByRole('button', { name: /^Personal/ })).toHaveAttribute('aria-expanded', 'true')
-  await expect(workspaces.getByText('Agent access is enabled for Personal.')).toHaveCount(0)
-  await expect(tokenName).toHaveValue('Same-account OneDrive PAT')
-  await activateButton(page, testInfo, /^Team/, workspaces)
-  await expect(teamRow).toHaveAttribute('aria-expanded', 'true')
+  await openWorkspaceSettings(page, 'Personal')
+  await expect(page.locator('#settings-sync').getByText('Agent access is enabled for Personal.')).toHaveCount(0)
+  await openWorkspaceSettings(page, 'Team')
+  await expect(page.locator('#settings-sync').getByText('Agent access is enabled for Team.')).toHaveCount(0)
+  await openAssistantSettings(page)
   await expect(tokenName).toHaveValue('Same-account OneDrive PAT')
   expect(agentReloads).toEqual([])
 
@@ -456,12 +445,14 @@ test('Same-account OneDrive folders: two distinct profiles, same-date reads, and
   expect(sameDate.map((day) => day.workspace).sort(), JSON.stringify(listed.data)).toEqual(['personal', 'team'])
 
   // Changing Team's OneDrive folder removes only Team from Agent access; Personal keeps working.
-  await page.getByRole('button', { name: /^OneDrive / }).click()
+  await openWorkspaceSettings(page, 'Team')
+  await openSyncProvider(page, 'OneDrive')
   await page.getByLabel('Shared folder link or OneDrive folder path').fill('/Another team folder')
   const removeAndSave = page.getByRole('button', { name: 'Remove Team from Agent access & save', exact: true })
   await expect(removeAndSave).toBeVisible()
   page.once('dialog', (dialog) => dialog.accept())
   await removeAndSave.click()
+  await openAssistantSettings(page)
 
   await expect(headerBadge).toHaveText('Personal only')
   const afterTeamChange = await callMcp(page, pat, 'tools/call', { name: 'list_workspaces', arguments: {} })

@@ -1,4 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import { buttonPrimary } from '../../lib/ui'
 import { SYNC_PROVIDER_LABELS } from '../../lib/syncState'
 import {
   getWorkspaceProviders,
@@ -8,7 +10,6 @@ import {
 } from '../../lib/workspaceRuntime'
 import { PERSONAL_COLORS, workspaceIdForRole } from '../../lib/workspaceRegistry'
 import { WORKSPACE_LABELS, workspaceTone } from '../../lib/workspacePresentation'
-import { switchWorkspaceFromSettings } from '../../lib/settingsPlace'
 
 const COLOR_NAMES: Record<PersonalColor, string> = {
   green: 'Green',
@@ -46,7 +47,7 @@ const useRowStatuses = (refreshKey: unknown) => {
       const label = SYNC_PROVIDER_LABELS[provider]
       if (!status.connected) return [role, { text: `${label} · Not connected`, connected: false }] as const
       const when = formatSyncTime(status.lastSyncAt)
-      return [role, { text: [label, status.accountEmail ?? status.accountName, when].filter(Boolean).join(' · '), connected: true }] as const
+      return [role, { text: [label, when].filter(Boolean).join(' · '), connected: true }] as const
     })).then((entries) => {
       if (!cancelled) setStatuses(Object.fromEntries(entries))
     }).catch((error) => console.error('[Workspaces] status failed', { error }))
@@ -101,121 +102,104 @@ const PersonalPalette = ({ value, onChange }: PersonalPaletteProps) => {
 }
 
 type WorkspacesSectionProps = {
-  // The open workspace's sync and Agent controls.
+  role: WorkspaceRole | null
+  refreshKey: string
+  readyToEdit: boolean
+  onActivate: (role: WorkspaceRole) => Promise<boolean>
   children: ReactNode
-  // Changes when sync finishes, so the row summaries refresh.
-  refreshKey: unknown
-  teamSetup?: ReactNode
-  // Changes when something asks for the sync controls, which reopens a closed row.
-  openRequest?: number
 }
 
-// Settings for the fixed AIT workspaces. The open row is the notebook shown in
-// the timeline; opening the other row switches to it, so every control below
-// it acts on the notebook named in its header.
-export default function WorkspacesSection({ children, refreshKey, teamSetup, openRequest = 0 }: WorkspacesSectionProps) {
-  const view = useWorkspaceStore((state) => state.view)
-  const activeId = useWorkspaceStore((state) => state.activeId)
-  const registry = useWorkspaceStore((state) => state.registry)
+const titleFor = (role: WorkspaceRole) => WORKSPACE_LABELS[role].name
+const descriptionFor = (role: WorkspaceRole) => role === 'personal' ? 'Private notebook' : 'Shared notebook'
+const workspaceUrl = (role: WorkspaceRole) => `/settings?workspace=${role}`
+
+function WorkspaceStatus({ status }: { status?: RowStatus }) {
+  if (!status) return null
+  return (
+    <span className={`inline-flex w-fit max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
+      status.connected ? 'bg-green-100 text-green-800' : 'bg-slate-100 text-slate-600'
+    }`}>
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
+      {status.text}
+    </span>
+  )
+}
+
+export default function WorkspacesSection({ role, refreshKey, readyToEdit, onActivate, children }: WorkspacesSectionProps) {
+  const personalColor = useWorkspaceStore((state) => state.registry?.personalColor ?? 'green')
   const switching = useWorkspaceStore((state) => state.switching)
-  const selectView = useWorkspaceStore((state) => state.selectView)
   const updatePersonalColor = useWorkspaceStore((state) => state.updatePersonalColor)
   const statuses = useRowStatuses(refreshKey)
-  const [colorError, setColorError] = useState<string | null>(null)
-  const baseId = useId()
-  const personalColor = registry?.personalColor ?? 'green'
-  const shownRole: WorkspaceRole | null = view === 'all' ? null : view
-  // The shown workspace's row opens by default and can be closed; opening the
-  // other row switches workspace.
-  const [closedRole, setClosedRole] = useState<WorkspaceRole | null>(null)
-  const openRole = shownRole && closedRole !== shownRole ? shownRole : null
-  const [lastOpenRequest, setLastOpenRequest] = useState(openRequest)
-  if (openRequest !== lastOpenRequest) {
-    setLastOpenRequest(openRequest)
-    setClosedRole(null)
+  const [colorError, setColorError] = useState(false)
+  const [switchError, setSwitchError] = useState<WorkspaceRole | null>(null)
+
+  if (!role) {
+    return (
+      <section aria-label="Workspaces" className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        {(['personal', 'team'] as const).map((item) => (
+          <Link
+            key={item}
+            to={workspaceUrl(item)}
+            className="group grid min-h-[84px] grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-500 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:px-5"
+          >
+            <span className="row-span-2 grid h-10 w-10 place-items-center rounded-xl bg-slate-100 sm:row-span-1">
+              <Dot tone={workspaceTone(item, personalColor)} />
+            </span>
+            <span>
+              <span className="block text-base font-semibold text-slate-700">{titleFor(item)}</span>
+              <span className="block text-sm text-slate-500">{descriptionFor(item)}</span>
+            </span>
+            <span className="col-start-2 row-start-2 sm:col-start-3 sm:row-start-1"><WorkspaceStatus status={statuses[item]} /></span>
+            <span className="col-start-3 row-span-2 row-start-1 text-2xl leading-none text-slate-400 sm:col-start-4 sm:row-span-1" aria-hidden="true">›</span>
+          </Link>
+        ))}
+      </section>
+    )
   }
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4" aria-labelledby={`${baseId}-title`}>
+    <section className="space-y-4" aria-labelledby={`settings-workspace-${role}`}>
       <div>
-        <h2 id={`${baseId}-title`} className="text-lg font-bold text-slate-700">Workspaces</h2>
-        <p className="mt-1 text-xs text-slate-500">Notebooks and cloud sync</p>
-      </div>
-      {shownRole === null && (
-        <p className="mt-3 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-soft)] px-3 py-2 text-sm text-slate-600">
-          You are viewing All, which is read-only. Open a workspace to change its sync.
-        </p>
-      )}
-      <div className="mt-4 space-y-2">
-        {(['personal', 'team'] as const).map((role) => {
-          const open = openRole === role
-          const panelId = `${baseId}-${role}`
-          const status = statuses[role]
-          return (
-            <div key={role} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-              <button
-                type="button"
-                className="flex min-h-12 w-full items-center gap-2.5 px-3 py-2 text-left outline-none transition-colors hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[rgb(var(--theme-accent-rgb)/0.42)] disabled:cursor-wait sm:px-4"
-                id={`settings-workspace-${role}`}
-                aria-expanded={open}
-                aria-controls={open ? panelId : undefined}
-                aria-current={role === shownRole ? 'true' : undefined}
-                disabled={switching}
-                onClick={() => {
-                  if (role === shownRole) {
-                    setClosedRole(open ? role : null)
-                    return
-                  }
-                  switchWorkspaceFromSettings(
-                    { anchorId: `settings-workspace-${role}`, sectionId: 'settings-sync' },
-                    activeId,
-                    registry ? workspaceIdForRole(registry, role) : null,
-                    () => selectView(role),
-                  )
-                }}
-              >
-                <Dot tone={workspaceTone(role, personalColor)} />
-                <span className="text-sm font-semibold text-slate-700">{WORKSPACE_LABELS[role].name}</span>
-                <span className="min-w-0 flex-1 truncate text-right text-xs text-slate-500">
-                  {status?.text ?? ''}
-                </span>
-                <svg
-                  className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`}
-                  viewBox="0 0 20 20"
-                  fill="currentColor"
-                  aria-hidden="true"
-                >
-                  <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.06l3.71-3.83a.75.75 0 1 1 1.08 1.04l-4.25 4.39a.75.75 0 0 1-1.08 0L5.21 8.27a.75.75 0 0 1 .02-1.06Z" clipRule="evenodd" />
-                </svg>
-              </button>
-              {open && (
-                <div id={panelId} className="space-y-4 border-t border-slate-200 px-2 py-3 sm:px-4">
-                  {role === 'personal' && !status?.connected && (
-                    <p className="text-sm text-slate-600">Personal notes stay on this device until you connect cloud sync.</p>
-                  )}
-                  {role === 'team' && teamSetup}
-                  {children}
-                  {role === 'personal' && (
-                    <>
-                      <PersonalPalette
-                        value={personalColor}
-                        onChange={(color) => {
-                          setColorError(null)
-                          void updatePersonalColor(color).catch((error) => {
-                            console.error('[Workspaces] colour failed', { error })
-                            setColorError('Could not save the color. Try again.')
-                          })
-                        }}
-                      />
-                      {colorError && <p role="alert" className="text-sm text-rose-600">{colorError}</p>}
-                    </>
-                  )}
-                </div>
-              )}
+        <Link to="/settings" className="inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-medium text-[var(--theme-accent-text)] hover:underline">
+          <span aria-hidden="true">‹</span> Workspaces
+        </Link>
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
+            <span className="grid h-11 w-11 place-items-center rounded-xl border border-slate-200 bg-white">
+              <Dot tone={workspaceTone(role, personalColor)} />
+            </span>
+            <div>
+              <h2 id={`settings-workspace-${role}`} tabIndex={-1} className="text-xl font-bold text-slate-700">{titleFor(role)}</h2>
+              <p className="text-sm text-slate-500">{descriptionFor(role)}</p>
             </div>
-          )
-        })}
+          </div>
+          <WorkspaceStatus status={statuses[role]} />
+        </div>
       </div>
+      {readyToEdit ? children : (
+        <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <h3 className="font-semibold text-slate-700">Manage {titleFor(role)}</h3>
+          <p className="text-sm text-slate-600">Open {titleFor(role)} in the timeline to manage its sync and notes.</p>
+          <button type="button" className={`${buttonPrimary} min-h-11`} disabled={switching} onClick={() => {
+            setSwitchError(null)
+            void onActivate(role).then((opened) => {
+              if (!opened) setSwitchError(role)
+            }, () => setSwitchError(role))
+          }}>
+            {switching ? 'Opening workspace…' : `Switch to ${titleFor(role)}`}
+          </button>
+          {switchError === role && <p role="alert" className="text-sm text-rose-600">Could not open {titleFor(role)}. Try again.</p>}
+        </div>
+      )}
+      {role === 'personal' && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <PersonalPalette value={personalColor} onChange={(color) => {
+            setColorError(false)
+            void updatePersonalColor(color).catch(() => setColorError(true))
+          }} />
+          {colorError && <p role="alert" className="text-sm text-rose-600">Could not save the color. Try again.</p>}
+        </div>
+      )}
     </section>
   )
 }

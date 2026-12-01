@@ -8,13 +8,12 @@ test.use({ serviceWorkers: 'block' })
 
 test('J3: reject malformed cloud replacement, replace valid notes, and restore the local backup', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'canShare', { value: () => false }))
-  await page.goto('/settings')
+  await page.goto('/settings#settings-data')
   const local = '<!-- day:2024-01-03 -->\nJanuary 3\n---\n\nLocal café — keep exactly\n[ ] unsynced task\n'
   await page.locator('input[type="file"]').setInputFiles({ name: 'local.md', mimeType: 'text/markdown', buffer: Buffer.from(local) })
   await expect(page.getByText(/Imported 1 day/)).toBeVisible()
   const remote = { content: '<!-- day:2024-01-04 -->\nJanuary 4\n---\n\nCloud replacement\n', rev: 'cloud-rev-1' }
   await connectDropbox(page, remote)
-  await page.getByRole('button', { name: 'Advanced', exact: true }).click()
   const before = await downloadArchive(page)
   expect(before).toContain('Local café — keep exactly\n[ ] unsynced task')
   await page.getByRole('button', { name: 'Pull from Dropbox', exact: true }).click()

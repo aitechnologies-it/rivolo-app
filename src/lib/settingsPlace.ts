@@ -30,14 +30,19 @@ export const dropSettingsPlace = () => {
 
 // Switches workspace from inside Settings, keeping the place only when the
 // switch remounts Settings.
-export const switchWorkspaceFromSettings = (
+export const switchWorkspaceFromSettings = async (
   place: Pick<SettingsPlace, 'anchorId' | 'sectionId'>,
   from: string,
   to: string | null,
   select: () => Promise<boolean>,
 ) => {
   if (to && to !== from) keepSettingsPlace({ ...place, workspaceId: to })
-  void select().then((switched) => {
+  try {
+    const switched = await select()
     if (!switched) dropSettingsPlace()
-  }, dropSettingsPlace)
+    return switched
+  } catch (error) {
+    dropSettingsPlace()
+    throw error
+  }
 }
