@@ -83,7 +83,8 @@ function getSettingsTab(search: string, hash: string): SettingsTab {
   if (workspaceDeepLinks.includes(hash)) return 'workspaces'
   const params = new URLSearchParams(search)
   const requested = params.get('tab')
-  return settingsTabs.find((tab) => tab === requested) ?? (params.has('mcp_oauth') ? 'assistant' : 'workspaces')
+  return settingsTabs.find((tab) => tab === requested) ??
+    (params.has('mcp_oauth') && fixedWorkspacesEnabled() ? 'assistant' : 'workspaces')
 }
 
 // How long a kept place is held while late banners settle.

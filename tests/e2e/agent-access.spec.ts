@@ -140,7 +140,7 @@ test('J8: cancel consent returns state and issuer without creating a code', asyn
 
 for (const mode of ['missing', 'tampered'] as const) {
   test(`J8: ${mode} profile cookie cannot authorize an agent`, async ({ page }) => {
-    await connect(page)
+    const { workspaceMode } = await connect(page)
     await authorization(page, 'cookie-state')
     const url = page.url()
     const cookie = (await page.context().cookies()).find(value => value.name === 'rivolo_mcp_profile')!
@@ -150,6 +150,8 @@ for (const mode of ['missing', 'tampered'] as const) {
     expect(response!.status()).toBe(200)
     await expect(page).toHaveURL(/\/settings\?mcp_oauth=1$/)
     await expect(page.getByRole('heading', { name: 'Finish connecting ChatGPT', exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: workspaceMode ? 'Assistant' : 'Notebook', exact: true }))
+      .toHaveAttribute('aria-current', 'page')
     await expect(page.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0)
     const snapshot = await (await page.request.get('/__fixtures/snapshot')).json()
     expect(snapshot.codes).toHaveLength(0)
