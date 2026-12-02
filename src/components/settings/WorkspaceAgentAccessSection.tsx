@@ -169,22 +169,20 @@ export default function WorkspaceAgentAccessSection({
       aria-labelledby={headingId}
       className="scroll-mt-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:scroll-mt-20 sm:p-4"
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 id={headingId} className="text-lg font-bold text-slate-700">
-            Agent access
-          </h2>
-          <p className="mt-1 text-xs text-slate-500">
-            Choose which notebooks external tools can access.
-          </p>
-        </div>
+      <div className="text-center">
+        <h2 id={headingId} className="text-lg font-bold text-slate-700">
+          Agent access
+        </h2>
+        <p className="mt-1 text-xs text-slate-500">
+          Choose which notebooks external tools can access.
+        </p>
         <span
-          className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
+          className={`mt-2 inline-flex items-center gap-1.5 text-xs font-medium before:h-1.5 before:w-1.5 before:rounded-full before:bg-current ${
             view.state === 'enabled'
-              ? 'bg-green-200 text-green-800'
+              ? 'text-green-800'
               : view.state === 'error'
-                ? 'bg-amber-100 text-amber-800'
-                : 'bg-slate-200 text-slate-600'
+                ? 'text-amber-800'
+                : 'text-slate-600'
           }`}
         >
           {badgeLabel}

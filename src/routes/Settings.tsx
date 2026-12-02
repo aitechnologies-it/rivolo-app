@@ -961,20 +961,20 @@ export default function Settings() {
   }
 
   return (
-    <div ref={pageRef} className="space-y-4">
-      <header className="mx-3 pt-2 sm:mx-0">
-        <h1 className="text-3xl font-bold tracking-tight text-slate-700">Settings</h1>
-        <nav aria-label="Settings" className="mt-2 grid grid-cols-3 border-b border-slate-200">
+    <div ref={pageRef} className="w-full space-y-4">
+      <header className="mx-3 pt-2 text-center sm:mx-0">
+        <h1 className="text-2xl font-bold tracking-tight text-[var(--theme-title)] sm:text-3xl">Settings</h1>
+        <nav aria-label="Settings" className="mx-auto mt-3 grid max-w-sm grid-cols-3 gap-1 rounded-full bg-[var(--theme-surface-strong)] p-1">
           {settingsTabs.map((item) => (
             <Link
               key={item}
               replace
               to={item === 'workspaces' ? '/settings' : `/settings?tab=${item}`}
               aria-current={tab === item ? 'page' : undefined}
-              className={`-mb-px flex min-h-12 items-center justify-center border-b-[3px] px-1 text-center text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-500 ${
+              className={`flex min-h-11 items-center justify-center rounded-full px-1 text-center text-[13px] font-semibold sm:text-sm focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--theme-accent)] ${
                 tab === item
-                  ? 'border-[var(--theme-accent)] text-[var(--theme-accent-muted-text)]'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
+                  ? 'bg-[var(--theme-surface)] text-[var(--theme-accent-muted-text)] ring-1 ring-inset ring-[var(--theme-border-strong)]'
+                  : 'text-slate-500 hover:text-slate-800'
               }`}
             >
               {item === 'workspaces' ? workspacesReady ? 'Workspaces' : 'Notebook' : item === 'appearance' ? 'Appearance' : 'Assistant'}

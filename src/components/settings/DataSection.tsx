@@ -99,7 +99,7 @@ export default function DataSection({
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
-      <h2 className="text-lg font-bold text-slate-700">Data</h2>
+      <h2 className="text-center text-base font-semibold text-slate-700">Data</h2>
       {chooseTarget ? (
         <>
           <p className="mt-1 text-sm text-slate-600">

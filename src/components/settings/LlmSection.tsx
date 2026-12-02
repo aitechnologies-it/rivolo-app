@@ -154,8 +154,8 @@ export default function LlmSection({
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
-      <h2 className="text-lg font-bold text-slate-700">{groupProviders ? 'Chat in Rivolo' : 'LLM Provider'}</h2>
-      {groupProviders && <p className="mt-1 text-sm text-slate-500">Saved on this device.</p>}
+      <h2 className="text-center text-lg font-bold text-slate-700">{groupProviders ? 'Chat in Rivolo' : 'LLM Provider'}</h2>
+      {groupProviders && <p className="mt-1 text-center text-sm text-slate-500">Saved on this device.</p>}
       <div className="mt-3 space-y-2">
         {groupProviders ? <>
           {showManagedFirst ? managedRow : renderProvider(provider)}
@@ -334,7 +334,7 @@ function LanguageControls({
       <SettingRow label="Reply language">
         <SegmentedControl
           label="Reply language"
-          className="w-full sm:w-auto"
+          className="w-full sm:w-auto [&_button]:min-h-11 [&_button]:px-2.5 sm:[&_button]:px-4"
           options={[
             { value: 'follow', label: 'Match my language' },
             { value: 'custom', label: 'Custom' },

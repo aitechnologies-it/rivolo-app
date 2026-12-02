@@ -127,8 +127,8 @@ export default function AppearanceSection({
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
-      <h2 className="text-lg font-bold text-slate-700">Appearance</h2>
-      <p className="mt-1 text-sm text-slate-500">Applies to this device.</p>
+      <h2 className="text-center text-lg font-bold text-slate-700">Appearance</h2>
+      <p className="mt-1 text-center text-sm text-slate-500">Applies to this device.</p>
       <div className="mt-2 divide-y divide-slate-200">
         {/* The installed icon and name. In the AIT build the in-app branding
             follows the open workspace, so this is only a device choice. */}
@@ -164,6 +164,7 @@ export default function AppearanceSection({
         <SettingRow label="Theme">
           <SegmentedControl
             label="Theme"
+            className="[&_button]:min-h-11"
             options={(['system', 'light', 'dark'] as const).map((option) => ({
               value: option,
               label: themePreferenceLabels[option],
@@ -178,6 +179,7 @@ export default function AppearanceSection({
             <SettingRow label="Font">
               <SegmentedControl
                 label="Font preset"
+                className="[&_button]:min-h-11"
                 options={fontPresetOptions.map((option) => ({
                   value: option.id,
                   label: option.label,
@@ -220,6 +222,7 @@ export default function AppearanceSection({
             <SettingRow label="Background">
               <SegmentedControl
                 label="Background"
+                className="[&_button]:min-h-11"
                 options={[
                   { value: 'none', label: 'None', ariaLabel: 'No background' },
                   { value: 'thoughts-light', label: 'Light', ariaLabel: 'Rivolo Light' },

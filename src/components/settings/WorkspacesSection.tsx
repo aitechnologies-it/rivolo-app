@@ -151,7 +151,7 @@ export default function WorkspacesSection({ role, refreshKey, readyToEdit, onAct
                   <button
                     ref={colorButton}
                     type="button"
-                    className="flex min-h-11 min-w-11 items-center justify-center gap-0.5 rounded-lg text-slate-500 hover:text-[var(--theme-accent-muted-text)] focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
+                    className="relative grid h-11 w-12 shrink-0 place-items-center rounded-lg text-slate-500 hover:text-[var(--theme-accent-muted-text)] focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
                     aria-label={`Change Personal color (${COLOR_NAMES[personalColor]})`}
                     aria-expanded={paletteOpen}
                     aria-controls={paletteId}
@@ -159,12 +159,12 @@ export default function WorkspacesSection({ role, refreshKey, readyToEdit, onAct
                     onClick={() => setPaletteOpen((open) => !open)}
                   >
                     <WorkspaceBadge view={item} personalColor={personalColor} />
-                    <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
+                    <svg width="8" height="8" viewBox="0 0 8 8" className="pointer-events-none absolute right-0" aria-hidden="true">
                       <path d="m1 3 3 3 3-3" fill="none" stroke="currentColor" />
                     </svg>
                   </button>
                 ) : (
-                  <span className="grid min-h-11 min-w-11 shrink-0 place-items-center">
+                  <span className="grid h-11 w-12 shrink-0 place-items-center">
                     <WorkspaceBadge view={item} personalColor={personalColor} />
                   </span>
                 )}
@@ -200,7 +200,7 @@ export default function WorkspacesSection({ role, refreshKey, readyToEdit, onAct
       </div>
       {role && (
         <section className="space-y-3" aria-labelledby={`settings-workspace-${role}`}>
-          <h2 id={`settings-workspace-${role}`} tabIndex={-1} className="scroll-mt-24 text-lg font-bold text-slate-700">{titleFor(role)}</h2>
+          <h2 id={`settings-workspace-${role}`} tabIndex={-1} className="mx-auto w-fit scroll-mt-24 rounded-sm text-lg font-bold text-slate-700">{titleFor(role)}</h2>
           {readyToEdit ? children : (
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <p className="text-sm text-slate-600">Open {titleFor(role)} in the timeline to manage its sync and notes.</p>
