@@ -99,7 +99,8 @@ const connectWorkspaces = async (page: Page, { waitForPersonalSync = false } = {
   if (waitForPersonalSync) {
     // Team sign-in unloads the page. Finish Personal's first sync so its
     // verified folder can reconnect to the relay after the redirect.
-    await expect(page.getByRole('region', { name: 'Personal', exact: true })).toContainText('synced just now')
+    await expect(page.getByRole('region', { name: 'Personal', exact: true })
+      .getByText(/^Last sync: (?!Never$).+/)).toBeVisible()
   }
   await openWorkspaceSettings(page, 'Team')
   await page.getByLabel('OneDrive folder link or path').fill('/Team')
