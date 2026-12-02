@@ -98,8 +98,8 @@ export default function DataSection({
   const showBackupTools = backups.length > 0 || Boolean(cloudHistory)
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
-      <h2 className="text-center text-base font-semibold text-slate-700">Data</h2>
+    <section className="settings-card">
+      <h2 className="settings-title">Data</h2>
       {chooseTarget ? (
         <>
           <p className="mt-1 text-sm text-slate-600">
@@ -120,8 +120,9 @@ export default function DataSection({
         </>
       ) : (
       <>
-      <p className="mt-1 text-xs text-slate-500">
-        Import or export Rivolo Markdown (.md) files. Each entry/day must start with &lt;!-- day:YYYY-MM-DD --&gt;.
+      <p className="mt-1 text-sm text-slate-600">
+        Import or export Rivolo Markdown (.md) files. Each day starts with{' '}
+        <code className="settings-literal whitespace-nowrap rounded bg-[var(--theme-surface-strong)] px-1 py-px text-[0.8125rem] text-slate-700">&lt;!-- day:YYYY-MM-DD --&gt;</code>.
       </p>
 
       <div className="mt-4 grid gap-3 sm:grid-cols-2">

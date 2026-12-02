@@ -64,78 +64,112 @@ export default function TeamNotebookSetup({ notebook, online }: TeamNotebookSetu
     }
   }
 
+  const step = (number: number, label: string) => (
+    <p className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+      <span aria-hidden="true" className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-[var(--theme-border-strong)] text-xs text-slate-600">
+        {number}
+      </span>
+      {label}
+    </p>
+  )
+  const hasFolder = Boolean(editing ? draft.trim() : folder)
+
+  // Read top to bottom: the folder, then the sign-in that uses it. A typed
+  // folder is checked when Connect runs (or on Enter), so one button acts.
   return (
-    <div className="space-y-3 rounded-xl bg-[var(--theme-surface-soft)] p-3">
+    <div className="space-y-4 border-b border-slate-200 pb-4">
       <div>
         <p className="text-sm font-semibold text-slate-700">{notebook?.label ?? 'Team notebook'}</p>
         <p className="mt-1 text-sm text-slate-600">
-          Sign in with your work Microsoft account to load and sync the team notes.
+          Team notes live in a shared OneDrive folder.
         </p>
-        {customFolder && (
-          <p className="mt-1 break-all text-xs text-slate-500">Folder: {folder}</p>
-        )}
       </div>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={`${buttonPrimary} !h-auto min-h-11`} disabled={busy || !(editing ? draft.trim() : folder)} onClick={() => void connect()}>
-          {busy ? 'Opening Microsoft sign-in…' : 'Connect Team OneDrive'}
-        </button>
-        {defaultFolder && (
-          <button
-            type="button"
-            className={`${buttonSecondary} !h-auto min-h-11`}
-            aria-expanded={editing}
-            aria-controls={formId}
-            onClick={() => setEditing((open) => !open)}
-          >
-            Edit OneDrive folder
-          </button>
-        )}
-      </div>
-      {editing && (
-        <form
-          id={formId}
-          className="space-y-2"
-          onSubmit={(event) => {
-            event.preventDefault()
-            setStatus(null)
-            try {
-              setFolder(validateOneDriveTarget(draft))
-              setEditing(false)
-            } catch (error) {
-              setStatus(error instanceof Error ? error.message : 'Enter a OneDrive folder link or path.')
-            }
-          }}
-        >
-          <label className="block text-sm font-medium text-slate-700">
-            OneDrive folder link or path
-            <input
-              type="text"
-              inputMode="url"
-              autoComplete="off"
-              spellCheck={false}
-              className="mt-1 block min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-base text-slate-800 outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--theme-accent-rgb)/0.42)]"
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-            />
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <button type="submit" className={`${buttonSecondary} !h-auto min-h-11`}>Use this folder</button>
-            {defaultFolder && (
-              <button
-                type="button"
-                className={`${buttonSecondary} !h-auto min-h-11`}
-                onClick={() => {
-                  setDraft(defaultFolder)
-                  setFolder(defaultFolder)
-                  setEditing(false)
+      <ol className="space-y-4">
+        <li className="space-y-2">
+          {step(1, 'Shared folder')}
+          <div className="sm:pl-8">
+            {editing ? (
+              <form
+                id={formId}
+                className="space-y-2"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  setStatus(null)
+                  try {
+                    setFolder(validateOneDriveTarget(draft))
+                    setEditing(false)
+                  } catch (error) {
+                    setStatus(error instanceof Error ? error.message : 'Enter a OneDrive folder link or path.')
+                  }
                 }}
               >
-                Use the team default
-              </button>
+                <label className="block text-sm text-slate-600">
+                  OneDrive folder link or path
+                  <input
+                    type="text"
+                    inputMode="url"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="/Team notes"
+                    aria-describedby={`${formId}-hint`}
+                    className="mt-1 block min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-800 outline-none placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-[var(--theme-accent-text)]"
+                    value={draft}
+                    onChange={(event) => setDraft(event.target.value)}
+                  />
+                </label>
+                <p id={`${formId}-hint`} className="text-xs text-slate-500">
+                  For example /Team notes, or a share link such as https://1drv.ms/f/…
+                </p>
+                {defaultFolder && (
+                  <button
+                    type="button"
+                    className={`${buttonSecondary} !h-auto min-h-11`}
+                    onClick={() => {
+                      setStatus(null)
+                      setDraft(defaultFolder)
+                      setFolder(defaultFolder)
+                      setEditing(false)
+                    }}
+                  >
+                    Use the team default
+                  </button>
+                )}
+              </form>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <p className="min-w-0 break-all text-sm text-slate-600">
+                  {customFolder ? folder : 'The team\u2019s shared folder'}
+                </p>
+                <button
+                  type="button"
+                  className={`${buttonSecondary} !h-auto min-h-11`}
+                  aria-expanded={editing}
+                  aria-controls={formId}
+                  onClick={() => {
+                    setDraft(folder)
+                    setEditing(true)
+                  }}
+                >
+                  Change folder
+                </button>
+              </div>
             )}
           </div>
-        </form>
-      )}
+        </li>
+        <li className="space-y-2">
+          {step(2, 'Sign in to Microsoft')}
+          <div className="space-y-2 sm:pl-8">
+            <p className="text-sm text-slate-600">
+              {hasFolder
+                ? 'Use your work account; it needs edit access to the folder.'
+                : 'Enter the folder first.'}
+            </p>
+            <button type="button" className={`${buttonPrimary} !h-auto min-h-11`} disabled={busy || !hasFolder} onClick={() => void connect()}>
+              {busy ? 'Opening Microsoft sign-in…' : 'Connect Team OneDrive'}
+            </button>
+          </div>
+        </li>
+      </ol>
       {status && <p role="alert" className="text-sm text-rose-600">{status}</p>}
     </div>
   )

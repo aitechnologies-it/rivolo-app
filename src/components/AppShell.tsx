@@ -597,6 +597,7 @@ export default function AppShell() {
       data-desktop-panel-expanded={desktopPanelExpanded ? 'true' : 'false'}
       data-desktop-authors={showDesktopAuthorsButton && desktopAuthors ? 'true' : 'false'}
       data-mobile-home={isMobileHome ? 'true' : 'false'}
+      data-page={location.pathname === '/settings' ? 'settings' : undefined}
       data-mode={mode}
     >
       {/* Fixed header blur: full width, fading out downwards (see .app-shell-header-blur) */}

@@ -42,8 +42,9 @@ type AppearanceSectionProps = {
   onBodyFontChoiceChange: (choice: BodyFontChoice) => void
 }
 
+// Same height and rounding as the segmented controls beside it.
 const selectClass =
-  'min-h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none [@media(pointer:coarse)]:text-base transition focus:border-slate-400'
+  'min-h-11 w-full appearance-none rounded-full border border-slate-300 bg-white pl-4 pr-10 text-sm font-medium text-slate-700 outline-none [@media(pointer:coarse)]:text-base transition focus-visible:ring-2 focus-visible:ring-[var(--theme-accent-text)]'
 
 export default function AppearanceSection({
   themePreference,
@@ -65,6 +66,7 @@ export default function AppearanceSection({
   onBodyFontChoiceChange,
 }: AppearanceSectionProps) {
   const appIconLabelId = useId()
+  const headingId = useId()
   const previewExtensions = useMemo(() => [
     markdown({ base: markdownLanguage }),
     EditorView.lineWrapping,
@@ -103,14 +105,6 @@ export default function AppearanceSection({
     </>
   )
 
-  // Accent bar instead of a fill: the sample stays distinct in both themes
-  // without drawing a box (boxes are reserved for collapsible rows).
-  const fontPreview = (
-    <div className="mb-3 border-l-2 border-[rgb(var(--theme-accent-rgb)/0.42)] py-1 pl-4">
-      {renderFontPreviewContent()}
-    </div>
-  )
-
   const wallpaperPreviewOpacity =
     wallpaper === 'none'
       ? 'opacity-0'
@@ -125,151 +119,170 @@ export default function AppearanceSection({
         ? 'Rivolo Light background preview'
         : 'Rivolo Strong background preview'
 
+  // One sample shows both choices: the body font on a day card, sitting on
+  // the chosen background, so phones no longer need a second, taller sample.
+  const preview = (
+    <div className="relative mb-2 mt-1 overflow-hidden rounded-xl border border-slate-200 bg-[var(--theme-page)] p-2.5 sm:p-4">
+      {advanced && (
+        <div
+          role="img"
+          aria-label={wallpaperPreviewLabel}
+          className={`absolute inset-0 bg-[url('/bg-thoughts.jpg')] bg-fixed bg-cover bg-center transition-[filter,opacity] duration-[600ms] motion-reduce:transition-none ${wallpaperPreviewOpacity}`}
+          style={{ filter: 'var(--theme-wallpaper-filter)' }}
+        />
+      )}
+      <div className="relative rounded-[4px] border border-slate-200/60 bg-[var(--theme-surface)] px-3 py-2 [box-shadow:var(--theme-card-shadow-soft)]">
+        {renderFontPreviewContent()}
+      </div>
+    </div>
+  )
+
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
-      <h2 className="text-center text-lg font-bold text-slate-700">Appearance</h2>
-      <p className="mt-1 text-center text-sm text-slate-500">Applies to this device.</p>
-      <div className="mt-2 divide-y divide-slate-200">
-        {/* The installed icon and name. In the AIT build the in-app branding
-            follows the open workspace, so this is only a device choice. */}
-        <div className="py-3">
-          <p id={appIconLabelId} className="text-sm font-medium text-slate-700">App icon</p>
-          {/* Native radios: arrow keys and a single tab stop come for free. */}
-          <div role="radiogroup" aria-labelledby={appIconLabelId} className="mt-2 grid grid-cols-2 gap-2">
-            {(['rivolo', 'ait'] as const).map((option) => {
-              const choice = appIdentities[option]
-              return (
-                <label
-                  key={option}
-                  className="relative flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border border-slate-200 p-2 transition hover:bg-slate-50 has-[:checked]:border-[var(--theme-accent)] has-[:checked]:bg-[rgb(var(--theme-accent-rgb)/0.08)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[rgb(var(--theme-accent-rgb)/0.42)]"
-                >
-                  <input
-                    type="radio"
-                    name={appIconLabelId}
-                    value={option}
-                    checked={appIdentity === option}
-                    onChange={() => onAppIdentityChange(option)}
-                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                  />
-                  <img src={choice.icon} alt="" className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 sm:h-12 sm:w-12" />
-                  <span className="min-w-0 text-sm font-semibold text-slate-700">{choice.name}</span>
-                </label>
-              )
-            })}
-          </div>
-          <p className="mt-2 text-xs text-slate-500">
-            Used when you add Rivolo to your Home Screen. An installed app keeps its icon until you add it again.
-          </p>
-        </div>
-        <SettingRow label="Theme">
-          <SegmentedControl
-            label="Theme"
-            className="[&_button]:min-h-11"
-            options={(['system', 'light', 'dark'] as const).map((option) => ({
-              value: option,
-              label: themePreferenceLabels[option],
-            }))}
-            value={themePreference}
-            onChange={onThemePreferenceChange}
-          />
-        </SettingRow>
+    <section aria-labelledby={headingId} className="space-y-4">
+      {/* The tab already names the page; the heading stays for assistive tech. */}
+      <h2 id={headingId} className="sr-only">Appearance</h2>
+      <p className="mx-4 text-center text-sm text-slate-500 sm:mx-0">These settings apply to this device.</p>
 
-        {!advanced && (
-          <div>
-            <SettingRow label="Font">
-              <SegmentedControl
-                label="Font preset"
-                className="[&_button]:min-h-11"
-                options={fontPresetOptions.map((option) => ({
-                  value: option.id,
-                  label: option.label,
-                }))}
-                value={fontPreset}
-                onChange={onFontPresetChange}
-              />
-            </SettingRow>
-            {fontPreset === 'custom' && (
-              <p className="-mt-1 mb-3 text-xs text-slate-500">Custom font settings are active.</p>
-            )}
-            {fontPreview}
-          </div>
-        )}
-
-        {advanced && (
-          <div>
-            {/* Font names are too long for a segmented control on phones, so
-                these use native selects (the system picker on iOS). */}
-            <SettingRow label="Body font" htmlFor="appearance-body-font">
-              <select
-                id="appearance-body-font"
-                className={selectClass}
-                value={bodyFontChoice}
-                onChange={(event) => onBodyFontChoiceChange(event.target.value as BodyFontChoice)}
+      {/* The installed icon and name. In the AIT build the in-app branding
+          follows the open workspace, so this is only a device choice. */}
+      <div className="settings-card">
+        <h3 id={appIconLabelId} className="settings-title">App icon</h3>
+        {/* Native radios: arrow keys and a single tab stop come for free. */}
+        <div role="radiogroup" aria-labelledby={appIconLabelId} className="mt-3 grid grid-cols-2 gap-2">
+          {(['rivolo', 'ait'] as const).map((option) => {
+            const choice = appIdentities[option]
+            return (
+              <label
+                key={option}
+                // Phones stack icon over name as a tile, so "Rivolo x AIT" keeps
+                // one line; the radio mark sits in the tile's corner.
+                className="relative flex min-h-11 cursor-pointer flex-col items-start gap-2 rounded-xl border border-slate-300 p-2.5 transition sm:flex-row sm:items-center sm:p-2 hover:bg-[var(--theme-hover)] has-[:checked]:border-[var(--theme-accent-text)] has-[:checked]:bg-[var(--theme-accent-soft)] has-[:checked]:ring-1 has-[:checked]:ring-[var(--theme-accent-text)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--theme-accent-text)] sm:gap-3"
               >
-                {bodyFontChoiceOptions.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </SettingRow>
-            {fontPreview}
-          </div>
-        )}
-
-        {advanced && (
-          <div>
-            <SettingRow label="Background">
-              <SegmentedControl
-                label="Background"
-                className="[&_button]:min-h-11"
-                options={[
-                  { value: 'none', label: 'None', ariaLabel: 'No background' },
-                  { value: 'thoughts-light', label: 'Light', ariaLabel: 'Rivolo Light' },
-                  { value: 'thoughts-high', label: 'Strong', ariaLabel: 'Rivolo Strong' },
-                ] as const}
-                value={wallpaper}
-                onChange={onWallpaperChange}
-              />
-            </SettingRow>
-            <div
-              className="relative mb-3 overflow-hidden rounded-xl bg-[var(--theme-page)] sm:hidden"
-              role="img"
-              aria-label={wallpaperPreviewLabel}
-            >
-              <div className="invisible px-4 py-3" aria-hidden="true">
-                {renderFontPreviewContent()}
-              </div>
-              <div
-                className={`absolute inset-0 bg-[url('/bg-thoughts.jpg')] bg-fixed bg-cover bg-center transition-[filter,opacity] duration-[600ms] motion-reduce:transition-none ${wallpaperPreviewOpacity}`}
-                style={{ filter: 'var(--theme-wallpaper-filter)' }}
-                aria-hidden="true"
-              />
-            </div>
-          </div>
-        )}
-
-        <div>
-          <div className="-mx-3">
-            <SettingsToggle
-              checked={autocorrection}
-              label="Autocorrection"
-              onChange={onAutocorrectionChange}
-            />
-          </div>
+                <input
+                  type="radio"
+                  name={appIconLabelId}
+                  value={option}
+                  checked={appIdentity === option}
+                  onChange={() => onAppIdentityChange(option)}
+                  className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                />
+                <img src={choice.icon} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-slate-200 sm:h-12 sm:w-12" />
+                <span className="min-w-0 flex-1 whitespace-nowrap text-sm font-semibold text-slate-700 sm:whitespace-normal">{choice.name}</span>
+                <span
+                  aria-hidden="true"
+                  className="absolute right-2.5 top-2.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 sm:static border-slate-400 text-[var(--theme-accent-contrast)] peer-checked:border-[var(--theme-accent-text)] peer-checked:bg-[var(--theme-accent-text)] [&>svg]:opacity-0 peer-checked:[&>svg]:opacity-100"
+                >
+                  <svg viewBox="0 0 12 12" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m2.5 6.2 2.3 2.3 4.7-5" />
+                  </svg>
+                </span>
+              </label>
+            )
+          })}
         </div>
-        {advanced && (
-          <div>
-            <div className="-mx-3">
+        <p className="mt-2 text-xs text-slate-500">
+          Used when you add Rivolo to your Home Screen. An installed app keeps its icon until you add it again.
+        </p>
+      </div>
+
+      <div className="settings-card">
+        <h3 className="settings-title">Display</h3>
+        <div className="mt-1 divide-y divide-slate-200">
+          <SettingRow label="Theme">
+            <SegmentedControl
+              label="Theme"
+              className="[&_button]:min-h-11"
+              options={(['system', 'light', 'dark'] as const).map((option) => ({
+                value: option,
+                label: themePreferenceLabels[option],
+              }))}
+              value={themePreference}
+              onChange={onThemePreferenceChange}
+            />
+          </SettingRow>
+
+          {!advanced && (
+            <div>
+              <SettingRow label="Font">
+                <SegmentedControl
+                  label="Font preset"
+                  className="[&_button]:min-h-11"
+                  options={fontPresetOptions.map((option) => ({
+                    value: option.id,
+                    label: option.label,
+                  }))}
+                  value={fontPreset}
+                  onChange={onFontPresetChange}
+                />
+              </SettingRow>
+              {fontPreset === 'custom' && (
+                <p className="-mt-1 mb-3 text-xs text-slate-500">Custom font settings are active.</p>
+              )}
+              {preview}
+            </div>
+          )}
+
+          {advanced && (
+            <>
+              {/* Font names are too long for a segmented control on phones, so
+                  this uses a native select (the system picker on iOS). */}
+              <SettingRow label="Body font" htmlFor="appearance-body-font">
+                <span className="relative sm:min-w-[10.5rem]">
+                  <select
+                    id="appearance-body-font"
+                    className={selectClass}
+                    value={bodyFontChoice}
+                    onChange={(event) => onBodyFontChoiceChange(event.target.value as BodyFontChoice)}
+                  >
+                    {bodyFontChoiceOptions.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                  <svg className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                    <path fillRule="evenodd" d="M5.3 7.3a1 1 0 0 1 1.4 0L10 10.58l3.3-3.3a1 1 0 1 1 1.4 1.42l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 0 1 0-1.42Z" clipRule="evenodd" />
+                  </svg>
+                </span>
+              </SettingRow>
+              <SettingRow label="Background">
+                <SegmentedControl
+                  label="Background"
+                  className="[&_button]:min-h-11"
+                  options={[
+                    { value: 'none', label: 'None', ariaLabel: 'No background' },
+                    { value: 'thoughts-light', label: 'Light', ariaLabel: 'Rivolo Light' },
+                    { value: 'thoughts-high', label: 'Strong', ariaLabel: 'Rivolo Strong' },
+                  ] as const}
+                  value={wallpaper}
+                  onChange={onWallpaperChange}
+                />
+              </SettingRow>
+              <div className="pt-3">{preview}</div>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="settings-card">
+        <h3 className="settings-title">Behavior</h3>
+        <div className="-mx-3 mt-1">
+          <SettingsToggle
+            checked={autocorrection}
+            label="Autocorrection"
+            onChange={onAutocorrectionChange}
+          />
+          {advanced && (
+            <>
               <SettingsToggle
                 checked={highlightInputMode}
                 label="Highlight input mode (mobile only)"
                 onChange={onHighlightInputModeChange}
               />
               <SettingsToggle checked={animations} label="Animations" onChange={onAnimationsChange} />
-            </div>
-          </div>
-        )}
+            </>
+          )}
+        </div>
       </div>
     </section>
   )

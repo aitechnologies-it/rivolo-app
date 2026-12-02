@@ -48,7 +48,6 @@ test('an unconnected Team notebook connects before anyone writes in it', async (
   await expect(page.getByText('Connect the Team notebook before importing notes into it.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Connect Team OneDrive' })).toBeDisabled()
   await page.getByLabel('OneDrive folder link or path').fill('/Team notebook')
-  await page.getByRole('button', { name: 'Use this folder' }).click()
   await expect(page.getByRole('button', { name: 'Connect Team OneDrive' })).toBeEnabled()
   await expect(page.getByRole('button', { name: /^Dropbox / })).toBeHidden()
   await expect(page.getByRole('button', { name: /^Google Drive / })).toBeHidden()

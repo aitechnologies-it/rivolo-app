@@ -100,7 +100,9 @@ describe('SyncSection', () => {
     await openSyncRow('onedrive')
     expect(screen.getByLabelText('Shared folder link or OneDrive folder path')).toHaveValue('https://1drv.ms/u/shared')
     expect(screen.getByRole('button', { name: 'Connect OneDrive' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Pull from OneDrive' })).toBeDisabled()
+    // Nothing to sync with yet: Connect is the only action, no dead Pull/Push.
+    expect(screen.queryByRole('button', { name: 'Pull from OneDrive' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Push to OneDrive' })).not.toBeInTheDocument()
     expect(screen.getByText(/Each Microsoft account needs edit access/)).toBeVisible()
   })
 
@@ -416,7 +418,7 @@ describe('SyncSection', () => {
     expect(screen.getByText("You're offline — sync actions are unavailable.")).toBeInTheDocument()
   })
 
-  it('shows the not-connected disabled-hint under the advanced action buttons', async () => {
+  it('offers only Connect for a disconnected provider in advanced mode', async () => {
     render(
       <SyncSection
         {...baseProps}
@@ -430,8 +432,10 @@ describe('SyncSection', () => {
     )
 
     await openSyncRow('dropbox')
-    expect(screen.getByRole('button', { name: 'Pull from Dropbox' })).toBeDisabled()
-    expect(screen.getByText('Connect Dropbox to enable sync actions.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Connect Dropbox' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Pull from Dropbox' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Push to Dropbox' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Connect Dropbox to enable sync actions.')).not.toBeInTheDocument()
   })
 
   it('shows Agent access only inside the connected active provider panel', async () => {

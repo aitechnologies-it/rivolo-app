@@ -19,6 +19,7 @@ import { WORKSPACE_LABELS, workspaceTone } from '../../lib/workspacePresentation
 import type { PersonalColor } from '../../lib/workspaceRegistry'
 import type { AgentAccessSetupFailure } from '../../routes/settings/useAgentAccess'
 import AgentAccessTokensPanel from './AgentAccessTokensPanel'
+import DisclosureSummary from './DisclosureSummary'
 
 type WorkspaceAgentAccessSectionProps = {
   view: AgentAccessViewState
@@ -167,26 +168,28 @@ export default function WorkspaceAgentAccessSection({
     <section
       id="settings-agent-access"
       aria-labelledby={headingId}
-      className="scroll-mt-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:scroll-mt-20 sm:p-4"
+      className="settings-card scroll-mt-2 sm:scroll-mt-20"
     >
-      <div className="text-center">
-        <h2 id={headingId} className="text-lg font-bold text-slate-700">
-          Agent access
-        </h2>
-        <p className="mt-1 text-xs text-slate-500">
-          Choose which notebooks external tools can access.
-        </p>
-        <span
-          className={`mt-2 inline-flex items-center gap-1.5 text-xs font-medium before:h-1.5 before:w-1.5 before:rounded-full before:bg-current ${
+      <div>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <h2 id={headingId} className="settings-title">
+            Agent access
+          </h2>
+          <span
+            className={`inline-flex items-center gap-1.5 text-xs font-semibold before:h-1.5 before:w-1.5 before:rounded-full before:bg-current ${
             view.state === 'enabled'
               ? 'text-green-800'
               : view.state === 'error'
                 ? 'text-amber-800'
                 : 'text-slate-600'
           }`}
-        >
-          {badgeLabel}
-        </span>
+          >
+            {badgeLabel}
+          </span>
+        </div>
+        <p className="mt-0.5 text-sm text-slate-500">
+          Choose which notebooks external tools can access.
+        </p>
       </div>
 
       {view.state === 'loading' && (
@@ -236,7 +239,7 @@ export default function WorkspaceAgentAccessSection({
       )}
 
       {showSelectionControls && candidates && (
-        <div className="mt-4 space-y-2">
+        <div className="mt-3 divide-y divide-slate-200 border-y border-slate-200">
           {ROLES.map((role) => {
             const candidate = candidates[role]
             const member = activeMembersByRole[role]
@@ -296,14 +299,16 @@ export default function WorkspaceAgentAccessSection({
             )
 
             return (
-              <div key={role} className="rounded-xl border border-slate-200 bg-[var(--theme-surface-soft)] p-3">
-                <div className="flex items-start gap-2">
+              // Unboxed rows; on phones the action takes its own line so the
+              // description keeps the full width.
+              <div key={role} className="py-3">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
                   {selectingInitialRoles ? (
                     <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5">
                       <input
                         type="checkbox"
                         aria-label={`Include ${candidate.label} in Agent access`}
-                        className="mt-1 h-5 w-5 shrink-0 rounded border-slate-300 text-sky-600 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="settings-checkbox mt-0.5 h-5 w-5 shrink-0 cursor-pointer disabled:cursor-not-allowed"
                         checked={selectedRoles.includes(role)}
                         disabled={!candidate.ready || busy}
                         onChange={(event) => {
@@ -314,6 +319,7 @@ export default function WorkspaceAgentAccessSection({
                       {details}
                     </label>
                   ) : details}
+                  <div className="flex justify-end empty:hidden sm:shrink-0">
                   {member ? (
                     <button
                       type="button"
@@ -335,6 +341,7 @@ export default function WorkspaceAgentAccessSection({
                       Add
                     </button>
                   )}
+                  </div>
                 </div>
                 {member && syncButton && <div className="mt-2">{syncButton}</div>}
                 {needsDailyMove && (
@@ -440,8 +447,8 @@ export default function WorkspaceAgentAccessSection({
       {view.state === 'enabled' && tokenOwnerKey && (
         <div className="mt-4 space-y-4 border-t border-slate-200 pt-4">
           {advanced && (
-            <details>
-              <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-slate-600">Connection details</summary>
+            <details className="settings-disclosure">
+              <DisclosureSummary>Connection details</DisclosureSummary>
               <dl className="grid gap-2 text-xs text-slate-600 sm:grid-cols-2">
                 {view.connectionId && (
                   <div className="min-w-0">
@@ -480,10 +487,10 @@ export default function WorkspaceAgentAccessSection({
         </p>
       )}
 
-      <div className="mt-4 space-y-3 border-t border-slate-200 pt-4">
+      <div className="mt-4 space-y-3 border-t border-slate-200 pt-2">
         {advanced && (
-          <details>
-            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-slate-600">MCP endpoint</summary>
+          <details className="settings-disclosure">
+            <DisclosureSummary>MCP endpoint</DisclosureSummary>
             <div className="mt-1 flex flex-col gap-2 sm:flex-row">
               <code className="min-h-11 min-w-0 flex-1 break-all rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
                 {RIVOLO_MCP_ENDPOINT}
