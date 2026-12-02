@@ -2638,10 +2638,17 @@ html[data-theme='dark'] .settings-card {
 /* Settings scrolls long cards under the fixed header: keep the wordmark legible. */
 @media (min-width: 640px) {
   .app-shell-root[data-page='settings'] .app-shell-header-blur[data-scrolled='true'] {
-    background: rgb(var(--theme-page-rgb) / 0.9);
-    -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent);
-    mask-image: linear-gradient(to bottom, #000 62%, transparent);
+    background: linear-gradient(to bottom, var(--theme-page) 78%, transparent);
+    -webkit-mask-image: none;
+    mask-image: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    transition: none;
   }
+}
+
+.app-shell-root[data-page='settings'] .button-secondary:not(:disabled) {
+  color: var(--theme-accent-muted-text);
 }
 
 /* Markers people type literally: no ligatures turning --> into an arrow. */

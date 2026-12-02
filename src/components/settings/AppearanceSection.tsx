@@ -170,7 +170,7 @@ export default function AppearanceSection({
                 <span className="min-w-0 flex-1 whitespace-nowrap text-sm font-semibold text-slate-700 sm:whitespace-normal">{choice.name}</span>
                 <span
                   aria-hidden="true"
-                  className="absolute right-2.5 top-2.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 sm:static border-slate-400 text-[var(--theme-accent-contrast)] peer-checked:border-[var(--theme-accent-text)] peer-checked:bg-[var(--theme-accent-text)] [&>svg]:opacity-0 peer-checked:[&>svg]:opacity-100"
+                  className="absolute right-2.5 top-2.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 sm:static border-slate-400 text-[var(--theme-page)] peer-checked:border-[var(--theme-title)] peer-checked:bg-[var(--theme-title)] [&>svg]:opacity-0 peer-checked:[&>svg]:opacity-100"
                 >
                   <svg viewBox="0 0 12 12" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="m2.5 6.2 2.3 2.3 4.7-5" />

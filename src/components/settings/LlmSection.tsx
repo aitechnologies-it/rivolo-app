@@ -337,7 +337,7 @@ function LanguageControls({
       <SettingRow label="Reply language">
         <SegmentedControl
           label="Reply language"
-          className="w-full sm:w-auto [&_button]:min-h-11 [&_button]:px-2.5 sm:[&_button]:px-4"
+          className="w-full sm:w-auto [&_button]:min-h-11 [&_button]:px-2 sm:[&_button]:px-4"
           options={[
             { value: 'follow', label: 'Match my language' },
             { value: 'custom', label: 'Custom' },
@@ -601,7 +601,7 @@ function ProviderRow({
       label={registry.label}
       badgeText={badge}
       badgeClass={badgeClass}
-      isActive={isActive}
+      isActive={isActive && ready}
       isOpen={isOpen}
       onToggle={onToggle}
       panelId={panelId}

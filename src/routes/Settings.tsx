@@ -1220,7 +1220,7 @@ function NotebookDataSettings({ workspaceId: settingsWorkspaceId, role }: {
     event.target.value = ''
   }
 
-  const exportFileName = activeProvider === 'onedrive' || activeSyncStatus.targetName?.startsWith('https://')
+  const exportFileName = (role === 'team' && !activeProvider) || activeProvider === 'onedrive' || activeSyncStatus.targetName?.startsWith('https://')
     ? 'rivolo-notes.md'
     : (activeSyncStatus.targetName || savedDropboxPath).split('/').pop() || 'inbox.md'
 

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ImportRollbackBackup } from '../../lib/importExport'
 import { assertWorkspaceTakesNotes, getWorkspaceStorage, useWorkspaceStore } from '../../lib/workspaceRuntime'
 import { claimPrimaryTabForSync } from '../../lib/tabSyncCoordinator'
-import { buttonPrimary, buttonSecondary } from '../../lib/ui'
+import { buttonSecondary } from '../../lib/ui'
 import type { SyncProviderId } from '../../lib/syncState'
 import AccordionRow from './AccordionRow'
 
@@ -127,7 +127,7 @@ export default function DataSection({
 
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <label
-          className={`${buttonSecondary} flex cursor-pointer items-center justify-center text-center`}
+          className={`${buttonSecondary} flex min-h-11 cursor-pointer items-center justify-center text-center has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--theme-accent-text)] has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-[var(--theme-surface)]`}
         >
           <span>Import Markdown (.md)</span>
           <input
@@ -138,7 +138,7 @@ export default function DataSection({
           />
         </label>
         <button
-          className={`${buttonPrimary} flex min-w-0 items-center justify-center overflow-hidden`}
+          className={`${buttonSecondary} flex min-h-11 min-w-0 items-center justify-center overflow-hidden`}
           type="button"
           onClick={onExport}
           title={`Export ${exportFileName}`}

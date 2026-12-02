@@ -203,12 +203,12 @@ export default function WorkspacesSection({ role, refreshKey, readyToEdit, onAct
                       {/* Which notebook the timeline shows, so choosing the
                           other one here never reads as having switched. */}
                       {timelineView === item && (
-                        <span className="rounded-full border border-[var(--theme-border-strong)] px-2 py-px text-[11px] font-semibold text-slate-600">
-                          Open in timeline
+                        <span className="rounded-full border border-[var(--theme-border-strong)] px-2 py-px text-xs font-semibold text-slate-600">
+                          Current timeline
                         </span>
                       )}
                     </span>
-                    <span className="block text-sm text-slate-500">{descriptionFor(item)}</span>
+                    <span className="block text-sm text-slate-600">{descriptionFor(item)}</span>
                   </span>
                   <WorkspaceStatus status={statuses[item]} />
                   </span>

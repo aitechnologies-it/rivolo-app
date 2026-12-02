@@ -15,11 +15,12 @@ import {
   type LegacyProfileRoleResolution,
   type WorkspaceAgentCandidate,
 } from '../../lib/workspaceAgentAccess'
-import { WORKSPACE_LABELS, workspaceTone } from '../../lib/workspacePresentation'
+import { WORKSPACE_LABELS } from '../../lib/workspacePresentation'
 import type { PersonalColor } from '../../lib/workspaceRegistry'
 import type { AgentAccessSetupFailure } from '../../routes/settings/useAgentAccess'
 import AgentAccessTokensPanel from './AgentAccessTokensPanel'
 import DisclosureSummary from './DisclosureSummary'
+import WorkspaceBadge from '../workspaces/WorkspaceBadge'
 
 type WorkspaceAgentAccessSectionProps = {
   view: AgentAccessViewState
@@ -41,14 +42,6 @@ type WorkspaceAgentAccessSectionProps = {
 }
 
 const ROLES: readonly AgentAccessWorkspaceRole[] = ['personal', 'team']
-
-const Dot = ({ tone }: { tone: string }) => (
-  <span
-    aria-hidden="true"
-    data-tone={tone}
-    className="workspace-tone h-3 w-3 shrink-0 rounded-full border border-[var(--ws-ring)] bg-[var(--ws-swatch)]"
-  />
-)
 
 const profileSummaryLine = (profile: AgentAccessProfile) =>
   [
@@ -112,6 +105,7 @@ export default function WorkspaceAgentAccessSection({
     view.state === 'enabled' && view.mode !== 'connection' && legacyRole === 'ambiguous'
 
   const selectingInitialRoles = view.state === 'disabled'
+  const needsWorkspaceSync = selectingInitialRoles && candidates && !ROLES.some(role => candidates[role].ready)
   const selectedRoles = ROLES.filter((role) => candidates?.[role].ready && (overrides[role] ?? true))
   const enabledRolesReady = enabledRoles.every((role) => candidates?.[role].ready)
   const hasChangedTarget = enabledRoles.some((role) => {
@@ -190,6 +184,9 @@ export default function WorkspaceAgentAccessSection({
         <p className="mt-0.5 text-sm text-slate-500">
           Choose which notebooks external tools can access.
         </p>
+        {needsWorkspaceSync && (
+          <p className="mt-2 text-sm text-slate-600">Connect cloud sync for the notebook you want to share.</p>
+        )}
       </div>
 
       {view.state === 'loading' && (
@@ -258,16 +255,18 @@ export default function WorkspaceAgentAccessSection({
                 ? { text: 'Enabled', className: 'bg-green-200 text-green-800' }
                 : { text: 'Target changed', className: 'bg-amber-100 text-amber-800' }
               : candidate.ready
-                ? { text: 'Ready', className: 'bg-sky-100 text-sky-800' }
+                ? { text: 'Ready', className: 'bg-[var(--theme-accent-soft)] text-[var(--theme-accent-muted-text)]' }
                 : {
                     text: candidate.provider ? 'Needs sync' : role === 'team' ? 'Not connected' : 'On device',
                     className: 'bg-slate-200 text-slate-600',
                   }
 
+            const showNotReadyReason = !candidate.ready && candidate.notReadyReason &&
+              !(needsWorkspaceSync && role === 'personal' && !candidate.provider)
             const details = (
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Dot tone={workspaceTone(role, personalColor)} />
+                  <WorkspaceBadge view={role} personalColor={personalColor} size="option" />
                   <span className="text-sm font-semibold text-slate-700">{candidate.label}</span>
                   <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${rowBadge.className}`}>
                     {rowBadge.text}
@@ -281,7 +280,7 @@ export default function WorkspaceAgentAccessSection({
                     Agent access currently uses {profileSummaryLine(member.profile)}.
                   </p>
                 )}
-                {!candidate.ready && candidate.notReadyReason && (
+                {showNotReadyReason && (
                   <p className="mt-1 text-xs text-slate-500">{candidate.notReadyReason}</p>
                 )}
               </div>
@@ -415,10 +414,8 @@ export default function WorkspaceAgentAccessSection({
           >
             {busy ? 'Enabling…' : 'Enable Agent access'}
           </button>
-          {selectedRoles.length === 0 && (
-            <p className="text-xs text-amber-700">
-              Sync at least one notebook with a cloud provider before enabling Agent access.
-            </p>
+          {!needsWorkspaceSync && candidates && selectedRoles.length === 0 && (
+            <p className="text-xs text-slate-600">Select at least one notebook.</p>
           )}
         </div>
       )}

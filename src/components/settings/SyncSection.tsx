@@ -228,19 +228,6 @@ export default function SyncSection({
                     <div className="shrink-0">Last sync: {summary.lastSync}</div>
                   </div>
                 )}
-                {advanced && (
-                  <details className="settings-disclosure">
-                    <DisclosureSummary>Sync details</DisclosureSummary>
-                    <div className="grid gap-2 text-xs text-slate-500 sm:grid-cols-2">
-                      <div className="min-w-0 break-words">{provider === 'onedrive' || daily ? 'Folder' : 'File'}: {summary.target || '—'}</div>
-                      <div className="min-w-0 break-all">Remote version: {summary.remoteVersion}</div>
-                      <div>Local changes: {summary.dirty ? 'Not synced' : 'Synced'}</div>
-                      <div>Network: {online ? 'Online' : 'Offline'}</div>
-                      <div>Tab sync: {syncTabStatus}</div>
-                    </div>
-                  </details>
-                )}
-
                 {syncPaused && (
                   <div className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
                     Auto-sync and sync settings are paused here because another Rivolo tab is
@@ -311,11 +298,6 @@ export default function SyncSection({
                 {(advanced || daily || provider === 'onedrive') && (
                   <>
                     <p className="break-words text-xs text-slate-500">{daily && provider !== 'onedrive' ? 'Daily sync is on. Each day has its own Markdown file.' : targetHint}</p>
-                    {advanced && provider === 'onedrive' && (
-                      <p className="text-xs text-slate-500">
-                        Rivolo stores one Markdown file per day in year and month folders. If you link an existing Markdown file, Rivolo creates a daily folder beside it and keeps the original.
-                      </p>
-                    )}
 
                     {(!daily || provider === 'onedrive') && <div>
                       <label
@@ -411,6 +393,24 @@ export default function SyncSection({
                         : `Disconnect ${rowLabel} (& disable Agent Access)`
                       : `Disconnect ${rowLabel}`}
                   </button>
+                )}
+
+                {advanced && (
+                  <details className="settings-disclosure">
+                    <DisclosureSummary>Sync details</DisclosureSummary>
+                    <div className="grid gap-2 text-xs text-slate-500 sm:grid-cols-2">
+                      <div className="min-w-0 break-words">{provider === 'onedrive' || daily ? 'Folder' : 'File'}: {summary.target || '—'}</div>
+                      <div className="min-w-0 break-all">Remote version: {summary.remoteVersion}</div>
+                      <div>Local changes: {summary.dirty ? 'Not synced' : 'Synced'}</div>
+                      <div>Network: {online ? 'Online' : 'Offline'}</div>
+                      <div>Tab sync: {syncTabStatus}</div>
+                      {provider === 'onedrive' && (
+                        <p className="sm:col-span-2">
+                          Rivolo stores one Markdown file per day in year and month folders. If you link an existing Markdown file, Rivolo creates a daily folder beside it and keeps the original.
+                        </p>
+                      )}
+                    </div>
+                  </details>
                 )}
 
                 {status && (

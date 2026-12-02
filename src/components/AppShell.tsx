@@ -523,8 +523,12 @@ export default function AppShell() {
     })
   }, [isHome, isNarrowViewportMode, mode])
 
+  const isSettings = location.pathname === '/settings'
+  const fixedWorkspaces = fixedWorkspacesEnabled()
+  const showTeamBrand = isSettings && workspaceStatus === 'ready' && workspaceView === 'team'
+  const logoIdentity = fixedWorkspaces ? (showTeamBrand ? 'ait' : 'rivolo') : appIdentity
   // The chooser belongs to the timeline title; Settings has its own rows.
-  const showWorkspaceChooser = isHome && fixedWorkspacesEnabled() && (workspaceStatus === 'ready' || workspaceStatus === 'needs-role')
+  const showWorkspaceChooser = isHome && fixedWorkspaces && (workspaceStatus === 'ready' || workspaceStatus === 'needs-role')
   // An empty workspace keeps its badge when the other one has notes or sync.
   const heroCheckWanted = showWorkspaceChooser && workspaceStatus === 'ready' && isTimelineEmpty
   const [heroCheck, setHeroCheck] = useState<{ workspaceId: string; keep: boolean } | null>(null)
@@ -548,10 +552,9 @@ export default function AppShell() {
       aria-label="Home"
       onClick={handleLogoClick}
     >
-      {/* With workspaces the AIT artwork lives on the Team badge, so the
-          header shows the plain wordmark everywhere; the App icon choice only
-          changes the installed icon and name. */}
-      <AppLogo identity={fixedWorkspacesEnabled() ? 'rivolo' : appIdentity} signature={!showWorkspaceChooser} />
+      {/* Settings keeps the open Team notebook's identity without adding
+          another workspace switcher. The App icon choice is device-only. */}
+      <AppLogo identity={logoIdentity} signature={!showWorkspaceChooser} />
       <svg
         className="logo-current"
         viewBox="0 0 120 12"
@@ -597,7 +600,7 @@ export default function AppShell() {
       data-desktop-panel-expanded={desktopPanelExpanded ? 'true' : 'false'}
       data-desktop-authors={showDesktopAuthorsButton && desktopAuthors ? 'true' : 'false'}
       data-mobile-home={isMobileHome ? 'true' : 'false'}
-      data-page={location.pathname === '/settings' ? 'settings' : undefined}
+      data-page={isSettings ? 'settings' : undefined}
       data-mode={mode}
     >
       {/* Fixed header blur: full width, fading out downwards (see .app-shell-header-blur) */}

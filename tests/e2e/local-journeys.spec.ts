@@ -212,11 +212,11 @@ test('J4: appearance changes persist; fonts render; controls and preview stay co
   await settings(page)
   const workspaceMode = await hasWorkspaces(page)
   if (!workspaceMode) {
-    const openSyncReminder = page.getByRole('button', { name: 'Open Cloud sync is off', exact: true })
+    const openSyncReminder = page.getByRole('button', { name: 'Set up cloud sync', exact: true })
     await expect(openSyncReminder).toBeVisible()
     await openSyncReminder.click()
     await insideViewport(page, page.locator('#settings-sync').getByRole('heading', { name: 'Cloud sync' }))
-    await page.getByRole('button', { name: 'Dismiss Cloud sync is off', exact: true }).click()
+    await page.getByRole('button', { name: 'Dismiss Saved on this device', exact: true }).click()
   }
   await openAppearanceSettings(page)
   await expect(page.getByLabel('Body font', { exact: true })).toHaveValue('iawriter')
@@ -234,7 +234,7 @@ test('J4: appearance changes persist; fonts render; controls and preview stay co
     (workspaceMode || saved['setup.dismissedSync'] === 'true'),
   )
   await page.reload()
-  await expect(page.getByRole('button', { name: 'Dismiss Cloud sync is off', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Dismiss Saved on this device', exact: true })).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'Appearance', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByLabel('Body font', { exact: true })).toHaveValue('google-sans-code')
   await expect(theme.getByRole('button', { name: 'Dark', exact: true })).toHaveAttribute('aria-pressed', 'true')
