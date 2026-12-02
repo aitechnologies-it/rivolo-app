@@ -64,11 +64,11 @@ const PersonalPalette = ({ value, onChange }: PersonalPaletteProps) => {
   return (
     <fieldset>
       <legend className="sr-only">Personal badge color</legend>
-      <div className="grid w-fit max-w-full grid-cols-2 gap-1">
+      <div className="grid grid-cols-2 gap-1 sm:grid-cols-3">
         {PERSONAL_COLORS.map((color) => (
           <label
             key={color}
-            className="workspace-swatch group relative inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl px-2.5 text-sm text-slate-700 transition hover:bg-slate-50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[rgb(var(--theme-accent-rgb)/0.42)]"
+            className="workspace-swatch group relative inline-flex min-h-11 cursor-pointer items-center gap-2.5 rounded-xl px-2.5 text-sm text-slate-600 transition hover:bg-[var(--theme-hover)] has-[:checked]:bg-[var(--theme-surface)] has-[:checked]:font-semibold has-[:checked]:text-slate-800 has-[:checked]:shadow-sm has-[:checked]:ring-1 has-[:checked]:ring-[var(--theme-border-strong)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--theme-accent-text)]"
           >
             <input
               type="radio"
@@ -81,9 +81,17 @@ const PersonalPalette = ({ value, onChange }: PersonalPaletteProps) => {
             <span
               aria-hidden="true"
               data-tone={color}
-              className="workspace-tone grid h-6 w-6 place-items-center rounded-full border border-[var(--ws-ring)] bg-[var(--ws-bg)] text-[11px] font-bold text-[var(--ws-ink)]"
+              // A true swatch of the colour in light, its bright ink in dark;
+              // the chosen one carries a check on top of it.
+              className={`workspace-tone grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[var(--ws-swatch)] text-[var(--ws-swatch-mark)] ${
+                value === color ? 'outline outline-2 outline-offset-2 outline-[var(--ws-swatch)]' : ''
+              }`}
             >
-              {value === color ? '✓' : ''}
+              {value === color && (
+                <svg viewBox="0 0 12 12" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m2.5 6.2 2.3 2.3 4.7-5" />
+                </svg>
+              )}
             </span>
             {COLOR_NAMES[color]}
           </label>
@@ -122,6 +130,7 @@ export default function WorkspacesSection({ role, refreshKey, readyToEdit, onAct
   const switching = useWorkspaceStore((state) => state.switching)
   const updatePersonalColor = useWorkspaceStore((state) => state.updatePersonalColor)
   const statuses = useRowStatuses(refreshKey)
+  const timelineView = useWorkspaceStore((state) => state.view)
   const [colorError, setColorError] = useState(false)
   const [switchError, setSwitchError] = useState<WorkspaceRole | null>(null)
 
@@ -131,13 +140,13 @@ export default function WorkspacesSection({ role, refreshKey, readyToEdit, onAct
 
   return (
     <section aria-label="Workspaces" className="space-y-4">
-      <div className="divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="settings-card divide-y divide-slate-200 overflow-hidden !p-0">
         {(['personal', 'team'] as const).map((item) => {
           const selected = role === item
           return (
             <div
               key={item}
-              className={`first:rounded-t-2xl last:rounded-b-2xl ${selected ? 'bg-[var(--theme-accent-soft)]' : ''}`}
+              className={`relative ${selected ? 'bg-[var(--theme-accent-soft)]' : ''}`}
               onKeyDown={(event) => {
                 if (item === 'personal' && paletteOpen && event.key === 'Escape') {
                   event.stopPropagation()
@@ -146,46 +155,70 @@ export default function WorkspacesSection({ role, refreshKey, readyToEdit, onAct
                 }
               }}
             >
+              {selected && <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[3px] bg-[var(--theme-accent-text)]" />}
               <div className="flex items-center gap-1 px-2 sm:px-3">
                 {item === 'personal' ? (
                   <button
                     ref={colorButton}
                     type="button"
-                    className="flex min-h-11 min-w-11 items-center justify-center gap-0.5 rounded-lg text-slate-500 hover:text-[var(--theme-accent-muted-text)] focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
+                    className="group/badge relative grid h-11 w-12 shrink-0 place-items-center rounded-xl outline-none hover:bg-[var(--theme-hover)] focus-visible:ring-2 focus-visible:ring-[var(--theme-accent-text)]"
                     aria-label={`Change Personal color (${COLOR_NAMES[personalColor]})`}
                     aria-expanded={paletteOpen}
                     aria-controls={paletteId}
                     title="Change Personal color"
                     onClick={() => setPaletteOpen((open) => !open)}
                   >
-                    <WorkspaceBadge view={item} personalColor={personalColor} />
-                    <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-                      <path d="m1 3 3 3 3-3" fill="none" stroke="currentColor" />
-                    </svg>
+                    {/* The badge itself is the colour control: a small
+                        drop-down tab on its edge says it opens choices. */}
+                    <span className="relative grid place-items-center">
+                      <WorkspaceBadge view={item} personalColor={personalColor} />
+                      <span
+                        aria-hidden="true"
+                        className="absolute -bottom-1 -right-1.5 grid h-[15px] w-[15px] place-items-center rounded-full border border-[var(--theme-border-strong)] bg-[var(--theme-surface)] text-[var(--theme-text-soft)] shadow-sm transition group-hover/badge:border-[var(--theme-accent-text)] group-hover/badge:text-[var(--theme-accent-text)]"
+                      >
+                        <svg viewBox="0 0 8 8" className={`h-2 w-2 transition-transform ${paletteOpen ? 'rotate-180' : ''}`}>
+                          <path d="m1.5 3 2.5 2.5L6.5 3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </span>
+                    </span>
                   </button>
-                ) : (
-                  <span className="grid min-h-11 min-w-11 shrink-0 place-items-center">
-                    <WorkspaceBadge view={item} personalColor={personalColor} />
-                  </span>
-                )}
+                ) : null}
                 <Link
                   to={workspaceUrl(item)}
                   replace
                   aria-current={selected ? 'true' : undefined}
-                  className="group flex min-h-[68px] min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg px-2 py-2 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-500"
+                  // Team's badge is part of its row link, so focus outlines both;
+                  // Personal's badge is its own colour button.
+                  className={`group flex min-h-[68px] min-w-0 flex-1 items-center gap-1 rounded-lg py-2 pr-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--theme-accent-text)] ${item === 'personal' ? 'pl-2' : ''}`}
                 >
+                  {item === 'team' && (
+                    <span className="grid h-11 w-12 shrink-0 place-items-center">
+                      <WorkspaceBadge view={item} personalColor={personalColor} />
+                    </span>
+                  )}
+                  <span className={`flex min-w-0 flex-1 flex-col items-start justify-center gap-y-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-3 ${item === 'team' ? 'pl-2' : ''}`}>
                   <span>
-                    <span className="block text-base font-semibold text-slate-700 group-hover:underline">{titleFor(item)}</span>
-                    <span className="block text-sm text-slate-500">{descriptionFor(item)}</span>
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="text-base font-semibold text-slate-700 [@media(hover:hover)]:group-hover:underline">{titleFor(item)}</span>
+                      {/* Which notebook the timeline shows, so choosing the
+                          other one here never reads as having switched. */}
+                      {timelineView === item && (
+                        <span className="rounded-full border border-[var(--theme-border-strong)] px-2 py-px text-xs font-semibold text-slate-600">
+                          Current timeline
+                        </span>
+                      )}
+                    </span>
+                    <span className="block text-sm text-slate-600">{descriptionFor(item)}</span>
                   </span>
                   <WorkspaceStatus status={statuses[item]} />
+                  </span>
                 </Link>
               </div>
               {item === 'personal' && (
                 <div
                   id={paletteId}
                   hidden={!paletteOpen}
-                  className="border-t border-slate-200 px-3 py-2"
+                  className="border-t border-slate-200 py-2 pl-[58px] pr-3 sm:pl-[62px]"
                 >
                   <PersonalPalette value={personalColor} onChange={(color) => {
                     setColorError(false)
@@ -200,10 +233,23 @@ export default function WorkspacesSection({ role, refreshKey, readyToEdit, onAct
       </div>
       {role && (
         <section className="space-y-3" aria-labelledby={`settings-workspace-${role}`}>
-          <h2 id={`settings-workspace-${role}`} tabIndex={-1} className="scroll-mt-24 text-lg font-bold text-slate-700">{titleFor(role)}</h2>
+          {/* Names whose cards follow, rather than repeating the row title
+              as a second centred heading. */}
+          <div className="mx-4 flex items-center gap-2 pt-1 sm:mx-1">
+            <WorkspaceBadge view={role} personalColor={personalColor} size="option" />
+            {/* Focused programmatically after a switch; keyboard users land
+                here without a ring around plain text. */}
+            <h2 id={`settings-workspace-${role}`} tabIndex={-1} className="scroll-mt-24 text-sm font-semibold text-slate-700 outline-none">{titleFor(role)}</h2>
+            {readyToEdit && <span aria-hidden="true" className="text-sm text-slate-500">· sync and data</span>}
+          </div>
           {readyToEdit ? children : (
-            <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <p className="text-sm text-slate-600">Open {titleFor(role)} in the timeline to manage its sync and notes.</p>
+            <div className="settings-card space-y-3">
+              <p className="text-sm text-slate-600">
+                {/* The row badge already says which notebook is open; only the
+                    read-only All view needs naming here. */}
+                {timelineView === 'all' && 'The timeline is in read-only All view. '}
+                Switch to {titleFor(role)} to manage its sync and notes.
+              </p>
               <button type="button" className={`${buttonPrimary} min-h-11`} disabled={switching} onClick={() => {
                 setSwitchError(null)
                 void onActivate(role).then((opened) => {

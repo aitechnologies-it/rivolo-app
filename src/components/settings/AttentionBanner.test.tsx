@@ -47,7 +47,7 @@ describe('AttentionBanner', () => {
     expect(setupAttention).toMatchObject({ settingsSectionId: 'settings-sync', dismissibleSetupNoticeId: 'sync' })
 
     render(<AttentionBanner item={setupAttention} onOpen={vi.fn()} onDismiss={onDismiss} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Dismiss Cloud sync is off' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss Saved on this device' }))
 
     expect(onDismiss).toHaveBeenCalledOnce()
   })

@@ -105,6 +105,7 @@ export default function LlmSection({
   const [customLanguageOpen, setCustomLanguageOpen] = useState(false)
   const [languageDraft, setLanguageDraft] = useState<string | null>(null)
   const [status, setStatus] = useState<Status>(null)
+  const [othersOpen, setOthersOpen] = useState(false)
 
   const showLanguageInput = customLanguageOpen || aiLanguage !== 'follow'
   const languageValue = languageDraft ?? (aiLanguage === 'follow' ? '' : aiLanguage)
@@ -119,7 +120,9 @@ export default function LlmSection({
   const showManagedFirst = Boolean(aitAssistant && (aitAssistant.active || !directReady))
   const managedRow = aitAssistant && <AitAssistantRow
     assistant={aitAssistant}
-    onlyProvider={groupProviders && !directReady}
+    // Alone on screen it needs no check column; with the other rows shown
+    // it keeps one so the provider names line up.
+    alignChecks={!groupProviders || directReady || othersOpen}
     isOpen={expanded === 'ait-assistant'}
     onToggle={() => {
       setExpanded((current) => current === 'ait-assistant' ? null : 'ait-assistant')
@@ -153,14 +156,14 @@ export default function LlmSection({
   )
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
-      <h2 className="text-lg font-bold text-slate-700">{groupProviders ? 'Chat in Rivolo' : 'LLM Provider'}</h2>
-      {groupProviders && <p className="mt-1 text-sm text-slate-500">Saved on this device.</p>}
+    <section className="settings-card">
+      <h2 className="settings-title">{groupProviders ? 'Chat in Rivolo' : 'LLM Provider'}</h2>
+      {groupProviders && <p className="mt-0.5 text-sm text-slate-500">Saved on this device.</p>}
       <div className="mt-3 space-y-2">
         {groupProviders ? <>
           {showManagedFirst ? managedRow : renderProvider(provider)}
-          <details>
-            <summary className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg text-sm font-medium text-[var(--theme-accent-muted-text)]">
+          <details onToggle={(event) => setOthersOpen(event.currentTarget.open)}>
+            <summary className="-mx-2 flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 text-sm font-medium text-[var(--theme-accent-muted-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent-text)]">
               <span aria-hidden="true">+</span> <span>Other AI providers</span>
             </summary>
             <div className="space-y-2">
@@ -201,9 +204,9 @@ export default function LlmSection({
   )
 }
 
-function AitAssistantRow({ assistant, onlyProvider, isOpen, onToggle, status, setStatus }: {
+function AitAssistantRow({ assistant, alignChecks, isOpen, onToggle, status, setStatus }: {
   assistant: AitAssistantSettings
-  onlyProvider: boolean
+  alignChecks: boolean
   isOpen: boolean
   onToggle: () => void
   status: Status
@@ -244,7 +247,7 @@ function AitAssistantRow({ assistant, onlyProvider, isOpen, onToggle, status, se
       summary={ready ? summary : undefined}
       badgeText={ready ? undefined : 'Sign-in needed'}
       badgeClass="bg-rose-100 text-rose-700"
-      isActive={onlyProvider && !active ? undefined : active}
+      isActive={alignChecks || active ? active : undefined}
       isOpen={isOpen}
       onToggle={() => {
         if (isOpen) commitModel()
@@ -334,7 +337,7 @@ function LanguageControls({
       <SettingRow label="Reply language">
         <SegmentedControl
           label="Reply language"
-          className="w-full sm:w-auto"
+          className="w-full sm:w-auto [&_button]:min-h-11 [&_button]:px-2 sm:[&_button]:px-4"
           options={[
             { value: 'follow', label: 'Match my language' },
             { value: 'custom', label: 'Custom' },
@@ -598,7 +601,7 @@ function ProviderRow({
       label={registry.label}
       badgeText={badge}
       badgeClass={badgeClass}
-      isActive={isActive}
+      isActive={isActive && ready}
       isOpen={isOpen}
       onToggle={onToggle}
       panelId={panelId}

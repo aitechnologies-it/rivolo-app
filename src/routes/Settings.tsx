@@ -776,7 +776,7 @@ function NotebookSettings({
         ))}
 
       {tab === 'workspaces' && (workspacesReady ? (
-        <div className="mx-3 sm:mx-0">
+        <div>
           <WorkspacesSection
             role={detailRole}
             refreshKey={`${settingsWorkspaceId}:${syncing}:${activeSyncStatus.lastSyncAt ?? ''}:${activeProvider ?? ''}:${oneDrive.hasAuth}:${dropboxHasAuth}:${googleDriveConnected}`}
@@ -792,7 +792,7 @@ function NotebookSettings({
           </WorkspacesSection>
         </div>
       ) : (
-        <div className="mx-3 space-y-4 sm:mx-0">
+        <div className="space-y-4">
           {syncBlock}
           <NotebookDataSettings workspaceId={settingsWorkspaceId} role={null} />
         </div>
@@ -961,23 +961,24 @@ export default function Settings() {
   }
 
   return (
-    <div ref={pageRef} className="space-y-4">
-      <header className="mx-3 pt-2 sm:mx-0">
-        <h1 className="text-3xl font-bold tracking-tight text-slate-700">Settings</h1>
-        <nav aria-label="Settings" className="mt-2 grid grid-cols-3 border-b border-slate-200">
+    <div ref={pageRef} className="w-full space-y-4">
+      {/* A centred masthead; the tabs read as page navigation (text and an
+          underline), so they never look like the capsule controls below. */}
+      <header className="mx-4 pt-2 text-center sm:mx-0">
+        <h1 className="settings-masthead sm:text-[2rem]">Settings</h1>
+        <nav aria-label="Settings" className="mx-auto mt-2 grid max-w-sm grid-cols-3 gap-1 border-b border-[var(--theme-border)]">
           {settingsTabs.map((item) => (
             <Link
               key={item}
               replace
               to={item === 'workspaces' ? '/settings' : `/settings?tab=${item}`}
               aria-current={tab === item ? 'page' : undefined}
-              className={`-mb-px flex min-h-12 items-center justify-center border-b-[3px] px-1 text-center text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-500 ${
-                tab === item
-                  ? 'border-[var(--theme-accent)] text-[var(--theme-accent-muted-text)]'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
+              className="settings-tab group flex min-h-11 items-center justify-center px-0.5 text-center text-[13px] font-semibold sm:text-sm outline-none"
             >
-              {item === 'workspaces' ? workspacesReady ? 'Workspaces' : 'Notebook' : item === 'appearance' ? 'Appearance' : 'Assistant'}
+              {/* The focus ring hugs the label, clear of the active underline. */}
+              <span className="rounded-md px-1.5 py-1 group-focus-visible:ring-2 group-focus-visible:ring-[var(--theme-accent-text)]">
+                {item === 'workspaces' ? workspacesReady ? 'Workspaces' : 'Notebook' : item === 'appearance' ? 'Appearance' : 'Assistant'}
+              </span>
             </Link>
           ))}
         </nav>
@@ -995,7 +996,7 @@ export default function Settings() {
       />
       {tab === 'assistant' && <LlmSettings />}
       {workspacesReady && (
-        <div hidden={tab !== 'assistant'} className="mx-3 sm:mx-0">
+        <div hidden={tab !== 'assistant'}>
           <WorkspaceAgentAccessSection
             view={agentAccess.view}
             actionStatus={agentActionStatus}
@@ -1047,7 +1048,7 @@ function LlmSettings() {
   const directAssistantReady = isProviderReady(provider, providerSettings, llmSecrets)
   const managedAssistant = aitAssistantSelected(aitAssistant, aitAssistantChoice, directAssistantReady)
   return (
-    <div id="settings-ai" className="mx-3 scroll-mt-2 sm:mx-0 sm:scroll-mt-20">
+    <div id="settings-ai" className="scroll-mt-2 sm:scroll-mt-20">
       <LlmSection
         provider={provider}
         aitAssistant={aitAssistant.model ? {
@@ -1106,7 +1107,7 @@ function AppearanceSettings() {
   const bodyFontChoice = getBodyFontChoice(fontPreference, monospaceFont)
 
   return (
-    <div className="mx-3 sm:mx-0">
+    <div>
       <AppearanceSection
         advanced
         themePreference={themePreference}
@@ -1219,7 +1220,7 @@ function NotebookDataSettings({ workspaceId: settingsWorkspaceId, role }: {
     event.target.value = ''
   }
 
-  const exportFileName = activeProvider === 'onedrive' || activeSyncStatus.targetName?.startsWith('https://')
+  const exportFileName = (role === 'team' && !activeProvider) || activeProvider === 'onedrive' || activeSyncStatus.targetName?.startsWith('https://')
     ? 'rivolo-notes.md'
     : (activeSyncStatus.targetName || savedDropboxPath).split('/').pop() || 'inbox.md'
 
@@ -1251,7 +1252,7 @@ function SettingsFooter() {
   const appIdentity = useSettingsStore((state) => state.appIdentity)
   const deploymentIdentity = fixedWorkspacesEnabled() ? 'ait' : appIdentity
   return (
-    <p className="text-center text-xs text-slate-400">
+    <p className="mx-4 text-center text-xs text-slate-500 sm:mx-0">
       {appIdentities[deploymentIdentity].name} v{__APP_VERSION__} •{' '}
       <Link to="/privacy" className="underline hover:text-slate-600">
         Privacy Policy

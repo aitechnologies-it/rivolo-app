@@ -273,6 +273,14 @@ test('All shows Team authors on demand after switching from Personal', async ({ 
   await expect(authors).toHaveAttribute('aria-pressed', 'false')
   if (isMobile) await closeMobileMenu()
   await expect(teamAuthor).toHaveCount(0)
+
+  await page.goto('/settings?workspace=team')
+  const workspaces = page.getByRole('region', { name: 'Workspaces', exact: true })
+  await expect(workspaces.getByText('The timeline is in read-only All view. Switch to Team to manage its sync and notes.')).toBeVisible()
+  await expect(workspaces.getByText('Current timeline')).toHaveCount(0)
+  await expect(workspaces.getByRole('button', { name: 'Switch to Team' })).toBeVisible()
+  await page.goBack()
+  await expect(all).toBeVisible()
   await switchTo('Team', 't')
 })
 
