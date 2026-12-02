@@ -83,7 +83,7 @@ describe('DataSection', () => {
     importExport.listRollbackBackups.mockResolvedValue([backup])
     renderSection({ targetName: 'Team' })
 
-    expect(screen.getByRole('heading', { name: 'Data · Team' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Data', exact: true })).toBeVisible()
     await userEvent.click(await screen.findByRole('button', { name: 'Local backups' }))
     await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
     expect(confirm.mock.calls[0][0]).toContain('Replace the Team notes')

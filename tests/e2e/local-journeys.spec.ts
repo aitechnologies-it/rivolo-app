@@ -1,4 +1,5 @@
 import { devices, test, expect, type Page, type Locator } from 'playwright/test'
+import { hasWorkspaces, openAppearanceSettings, openWorkspaceSettings } from './helpers/settings'
 import { waitForPersistedContent } from './helpers/persisted'
 
 const note = (page: Page) => page.locator('.cm-content[contenteditable="true"]').first()
@@ -13,7 +14,7 @@ async function start(page: Page) {
 async function settings(page: Page) {
   if (mobile(page)) await page.getByRole('button', { name: /^Menu(?:,|$)/ }).click()
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Appearance' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
 }
 
 async function search(page: Page, query: string) {
@@ -187,7 +188,7 @@ test('wrapped nested todo text aligns on a narrow touch layout', async ({ page }
   test.skip(!mobile(page), 'Narrow viewport interaction contract')
   await start(page)
   await settings(page)
-  await page.getByRole('button', { name: 'Advanced', exact: true }).click()
+  await openAppearanceSettings(page)
   await page.getByLabel('Body font', { exact: true }).selectOption('lato')
   await waitForPersistedContent(page, ({ settings: saved }) => saved['appearance.font'] === 'proportional')
   await page.goto('/')
@@ -209,25 +210,15 @@ test('wrapped nested todo text aligns on a narrow touch layout', async ({ page }
 test('J4: appearance changes persist; fonts render; controls and preview stay contained', async ({ page }) => {
   await start(page)
   await settings(page)
-  // With workspaces, Personal may stay on this device; only an unconnected
-  // Team gets the sync reminder.
-  let reminder = 'Cloud sync is off'
-  if (await page.locator('#settings-sync').getByRole('heading', { name: 'Workspaces', exact: true }).count()) {
-    await page.locator('#settings-sync').getByRole('button', { name: /^Team/ }).click()
-    reminder = "Team notebook isn't connected"
+  const workspaceMode = await hasWorkspaces(page)
+  if (!workspaceMode) {
+    const openSyncReminder = page.getByRole('button', { name: 'Open Cloud sync is off', exact: true })
+    await expect(openSyncReminder).toBeVisible()
+    await openSyncReminder.click()
+    await insideViewport(page, page.locator('#settings-sync').getByRole('heading', { name: 'Cloud sync' }))
+    await page.getByRole('button', { name: 'Dismiss Cloud sync is off', exact: true }).click()
   }
-  const openSyncReminder = page.getByRole('button', { name: `Open ${reminder}`, exact: true })
-  await expect(openSyncReminder).toBeVisible()
-  const syncScrollPosition = await page.locator('#settings-sync').evaluate(element => {
-    const start = window.scrollY + element.getBoundingClientRect().top - Number.parseFloat(getComputedStyle(element).scrollMarginTop)
-    return Math.max(0, Math.min(start, document.documentElement.scrollHeight - window.innerHeight))
-  })
-  await openSyncReminder.click()
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(syncScrollPosition, 0)
-  // The AIT build keeps sync inside the Workspaces card; Rivolo builds show Cloud sync.
-  await insideViewport(page, page.locator('#settings-sync').getByRole('heading', { name: /^(Workspaces|Cloud sync)$/ }))
-  await page.getByRole('button', { name: `Dismiss ${reminder}`, exact: true }).click()
-  await page.getByRole('button', { name: 'Advanced', exact: true }).click()
+  await openAppearanceSettings(page)
   await expect(page.getByLabel('Body font', { exact: true })).toHaveValue('iawriter')
   const theme = page.getByRole('group', { name: 'Theme', exact: true })
   await theme.getByRole('button', { name: 'Dark', exact: true }).click()
@@ -240,12 +231,11 @@ test('J4: appearance changes persist; fonts render; controls and preview stay co
     saved['appearance.theme'] === 'dark' &&
     saved['appearance.font'] === 'monospace' &&
     saved['appearance.monospaceFont'] === 'google-sans-code' &&
-    saved['setup.dismissedSync'] === 'true',
+    (workspaceMode || saved['setup.dismissedSync'] === 'true'),
   )
   await page.reload()
-  await expect(page.getByRole('button', { name: "Dismiss AI assistant isn't set up", exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Dismiss Cloud sync is off', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Advanced', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('link', { name: 'Appearance', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByLabel('Body font', { exact: true })).toHaveValue('google-sans-code')
   await expect(theme.getByRole('button', { name: 'Dark', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await page.evaluate(() => document.fonts.ready)
@@ -323,6 +313,7 @@ test('J3: import, export, malformed import, and reopen preserve actual notes', a
     days.some(({ day_id, content_md }) => day_id === todayDayId && content_md === todayNote),
   )
   await settings(page)
+  if (await hasWorkspaces(page)) await openWorkspaceSettings(page, 'Personal')
   const input = page.locator('input[type="file"]')
   const markdown = '<!-- day:2024-01-03 -->\nJanuary 3\n---\n\nArchive café 100%\n[ ] keep me\n' +
     Array.from({ length: 150 }, (_, index) => `Archive line ${index}\n`).join('')
@@ -386,7 +377,7 @@ test('J3: import, export, malformed import, and reopen preserve actual notes', a
 
 test('J2: search toggles the intended todo occurrence and preserves cancelled/other notes', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'canShare', { value: () => false }))
-  await page.goto('/settings')
+  await page.goto('/settings#settings-data')
   await page.locator('input[type="file"]').setInputFiles({
     name: 'occurrences.md', mimeType: 'text/markdown',
     buffer: Buffer.from('<!-- day:2024-01-03 -->\nJanuary 3\n---\n\n- [ ] tea #café\n- [ ] tea #café\n- [-] cancelled tea #café\n<!-- day:2024-01-02 -->\nJanuary 2\n---\n\n- [ ] other #café\n'),
@@ -405,6 +396,7 @@ test('J2: search toggles the intended todo occurrence and preserves cancelled/ot
   await page.getByRole('button', { name: 'Toggle todo', exact: true }).nth(1).click()
   // Export reads the independent persisted owner after route navigation flushes.
   await settings(page)
+  if (await hasWorkspaces(page)) await openWorkspaceSettings(page, 'Personal')
   await page.reload()
   const pending = page.waitForEvent('download')
   await page.getByRole('button', { name: /^Export .*\.md$/ }).click()

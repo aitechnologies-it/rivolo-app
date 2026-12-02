@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { hasWorkspaces, openAssistantSettings } from './helpers/settings'
 import { test, expect, type Page } from 'playwright/test'
 import { connectDropbox } from './helpers/dropbox'
 
@@ -7,7 +8,8 @@ test.use({ serviceWorkers: 'block' })
 
 async function openAgentAccessPanel(page: Page) {
   const section = page.locator('#settings-agent-access')
-  if (await section.count()) {
+  if (await hasWorkspaces(page)) {
+    await openAssistantSettings(page)
     await section.scrollIntoViewIfNeeded()
     return { workspaceMode: true, root: section }
   }
@@ -78,7 +80,6 @@ test('J8: create, dismiss, reload, revoke and disable Agent access through actua
   await expect(page.getByLabel('New access token', { exact: true })).toHaveCount(0)
   await page.reload()
   if (!workspaceMode) {
-    await page.getByRole('button', { name: /^Dropbox / }).click()
     await page.getByText('Agent access', { exact: true }).click()
   }
   await expect(page.getByText('Browser agent token', { exact: true })).toBeVisible()
@@ -139,7 +140,7 @@ test('J8: cancel consent returns state and issuer without creating a code', asyn
 
 for (const mode of ['missing', 'tampered'] as const) {
   test(`J8: ${mode} profile cookie cannot authorize an agent`, async ({ page }) => {
-    await connect(page)
+    const { workspaceMode } = await connect(page)
     await authorization(page, 'cookie-state')
     const url = page.url()
     const cookie = (await page.context().cookies()).find(value => value.name === 'rivolo_mcp_profile')!
@@ -149,6 +150,8 @@ for (const mode of ['missing', 'tampered'] as const) {
     expect(response!.status()).toBe(200)
     await expect(page).toHaveURL(/\/settings\?mcp_oauth=1$/)
     await expect(page.getByRole('heading', { name: 'Finish connecting ChatGPT', exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: workspaceMode ? 'Assistant' : 'Notebook', exact: true }))
+      .toHaveAttribute('aria-current', 'page')
     await expect(page.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0)
     const snapshot = await (await page.request.get('/__fixtures/snapshot')).json()
     expect(snapshot.codes).toHaveLength(0)

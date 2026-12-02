@@ -1,5 +1,6 @@
 import { expect, test } from 'playwright/test'
 import { connectDropbox } from './helpers/dropbox'
+import { openSyncProvider } from './helpers/settings'
 
 test.use({ serviceWorkers: 'block' })
 
@@ -67,7 +68,7 @@ test('Dropbox upgrade keeps the original and enables daily sync', async ({ page 
   await capture('after')
 
   await page.reload()
-  await page.getByRole('button', { name: /^Dropbox / }).click()
+  await openSyncProvider(page, 'Dropbox')
   await expect(status).toBeVisible()
   if (testInfo.project.name === 'webkit-mobile') {
     await page.goto('/')

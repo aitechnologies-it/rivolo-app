@@ -1,4 +1,5 @@
 import { expect, test } from 'playwright/test'
+import { hasWorkspaces, openAppearanceSettings, openAssistantSettings, openSyncProvider, openWorkspaceSettings } from './helpers/settings'
 
 test.use({ serviceWorkers: 'block' })
 
@@ -43,15 +44,16 @@ test('OneDrive Agent access follows the daily folder and revokes before changing
   }
 
   await page.goto('/settings')
-  await page.getByRole('button', { name: /^OneDrive / }).click()
+  const workspaceMode = await hasWorkspaces(page)
+  if (workspaceMode) await openWorkspaceSettings(page, 'Personal')
+  await openSyncProvider(page, 'OneDrive')
   await activate('Connect OneDrive')
-  await expect(page).toHaveURL(/\/settings$/)
-  await page.getByRole('button', { name: /^OneDrive / }).click()
+  await expect(page).toHaveURL(/\/settings#settings-sync$/)
   await expect(page.getByText('ari@example.test', { exact: true })).toBeVisible()
   await checkWidth()
 
   const workspaceSection = page.locator('#settings-agent-access')
-  const workspaceMode = (await workspaceSection.count()) > 0
+  if (workspaceMode) await openAssistantSettings(page)
   const panel = workspaceMode
     ? workspaceSection
     : page.locator('details').filter({ has: page.getByRole('heading', { name: 'Agent access' }) })
@@ -67,12 +69,15 @@ test('OneDrive Agent access follows the daily folder and revokes before changing
   const enable = panel.getByRole('button', { name: enableButtonName, exact: true })
   await expect(enable).toBeDisabled()
   notebookReady = true
+  if (workspaceMode) await openWorkspaceSettings(page, 'Personal')
+  await openSyncProvider(page, 'OneDrive')
   await activate('Pull from OneDrive')
+  if (workspaceMode) await openAssistantSettings(page)
   await expect(enable).toBeEnabled()
   await expect.poll(() => relayReady).toBe(true)
   await activate(enableButtonName)
   await expect(page.getByText('No access tokens yet.', { exact: true })).toBeVisible()
-  await activate('Advanced')
+  if (workspaceMode) await panel.getByText('Connection details', { exact: true }).click()
   await expect(panel.getByText(/Agent test notebook/)).toBeVisible()
   await checkWidth()
   const initialViewport = page.viewportSize()!
@@ -95,6 +100,8 @@ test('OneDrive Agent access follows the daily folder and revokes before changing
   expect((await listTools()).status()).toBe(200)
   await activate('I saved it — dismiss')
 
+  if (workspaceMode) await openWorkspaceSettings(page, 'Personal')
+  await openSyncProvider(page, 'OneDrive')
   const target = page.getByLabel('Shared folder link or OneDrive folder path')
   await target.fill('/Another test notebook')
   const change = 'Disable Agent access & save'
@@ -104,15 +111,21 @@ test('OneDrive Agent access follows the daily folder and revokes before changing
   expect((await listTools()).status()).toBe(200)
   page.once('dialog', dialog => dialog.accept())
   await activate(change)
+  if (workspaceMode) await openAssistantSettings(page)
   await expect(enable).toBeDisabled()
   expect((await listTools()).status()).toBe(401)
 
   // Reopen the fixture folder and confirm disconnect uses the same safety gate.
+  if (workspaceMode) await openWorkspaceSettings(page, 'Personal')
+  await openSyncProvider(page, 'OneDrive')
   await target.fill('/Rivolo')
   await activate('Save')
   await activate('Pull from OneDrive')
+  if (workspaceMode) await openAssistantSettings(page)
   await expect(enable).toBeEnabled()
   await activate(enableButtonName)
+  if (workspaceMode) await openWorkspaceSettings(page, 'Personal')
+  await openSyncProvider(page, 'OneDrive')
   const disconnect = 'Disconnect OneDrive (& disable Agent Access)'
   await expect(page.getByRole('button', { name: disconnect, exact: true })).toBeVisible()
   page.once('dialog', dialog => dialog.accept())
@@ -125,6 +138,7 @@ test('OneDrive Agent access follows the daily folder and revokes before changing
   await page.goto('/privacy')
   await expect(page.getByText(/Microsoft's Files.ReadWrite.All permission/)).toBeVisible()
   await page.goto('/settings')
+  await openAppearanceSettings(page)
   const rivoloIcon = page.getByRole('radio', { name: 'Rivolo', exact: true })
   if (testInfo.project.name === 'webkit-mobile') await rivoloIcon.tap()
   else await rivoloIcon.click()

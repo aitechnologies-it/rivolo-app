@@ -34,7 +34,7 @@ export default function DropboxCallback() {
           await loadSyncState()
         }
         setStatus('Dropbox connected. Redirecting...')
-        navigate('/settings', { replace: true })
+        navigate('/settings#settings-sync', { replace: true })
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Dropbox connect failed.')
       }

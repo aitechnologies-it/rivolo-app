@@ -62,8 +62,8 @@ export const loadWorkspaceAgentCandidate = async (
       ready: false,
       notReadyReason:
         role === 'personal'
-          ? 'Kept on this device only. Connect cloud sync before including Personal.'
-          : 'Not connected. Connect the shared OneDrive folder before including Team.',
+          ? 'Connect cloud sync before including Personal.'
+          : 'Connect the shared OneDrive folder before including Team.',
     }
   }
 

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from 'playwright/test'
+import { hasWorkspaces, openAssistantSettings, openSyncProvider, openWorkspaceSettings } from './helpers/settings'
 import { writeNotebookAttribution } from '../../src/lib/oneDriveBlame'
 import { waitForPersistedContent } from './helpers/persisted'
 
@@ -90,21 +91,22 @@ const routeOneDrive = async (page: Page, graphCalls: string[], remote: Remote) =
 const connectWorkspaces = async (page: Page, { waitForPersonalSync = false } = {}) => {
   // Personal connects from its Workspaces row; Team from its own row.
   await page.goto('/settings')
-  await expect(page.getByRole('heading', { name: /^(Workspaces|Cloud sync)$/ })).toBeVisible()
-  test.skip(await page.getByRole('heading', { name: 'Workspaces', exact: true }).count() === 0, 'Single-notebook build')
-  await page.locator('#settings-sync').getByRole('button', { name: /^OneDrive / }).click()
+  test.skip(!(await hasWorkspaces(page)), 'Single-notebook build')
+  await openWorkspaceSettings(page, 'Personal')
+  await openSyncProvider(page, 'OneDrive')
   await page.getByRole('button', { name: 'Connect OneDrive', exact: true }).click()
-  await expect(page).toHaveURL(/\/settings$/)
+  await expect(page).toHaveURL(/\/settings#settings-sync$/)
   if (waitForPersonalSync) {
     // Team sign-in unloads the page. Finish Personal's first sync so its
     // verified folder can reconnect to the relay after the redirect.
-    await expect(page.locator('#settings-sync').getByRole('button', { name: /^Personal/ })).toContainText('synced just now')
+    await expect(page.getByRole('region', { name: 'Personal', exact: true })
+      .getByText(/^Last sync: (?!Never$).+/)).toBeVisible()
   }
-  await page.locator('#settings-sync').getByRole('button', { name: /^Team/ }).click()
+  await openWorkspaceSettings(page, 'Team')
   await page.getByLabel('OneDrive folder link or path').fill('/Team')
   await page.getByRole('button', { name: 'Connect Team OneDrive' }).click()
-  await expect(page).toHaveURL(/\/settings$/)
-  await expect(page.locator('#settings-sync').getByRole('button', { name: /^Team/ })).toContainText('OneDrive')
+  await expect(page).toHaveURL(/\/settings#settings-sync$/)
+  await expect(page.getByRole('region', { name: 'Team', exact: true })).toContainText('OneDrive')
   // Keep the new connection's first sync alive while leaving Settings.
   await page.getByRole('link', { name: 'Back', exact: true }).click()
 }
@@ -274,11 +276,10 @@ test('All shows Team authors on demand after switching from Personal', async ({ 
   await switchTo('Team', 't')
 })
 
-test('AIT OpenAI keeps managed settings in Basic and asks before sending Personal context', async ({ page, isMobile }) => {
+test('AIT OpenAI keeps managed settings visible and asks before sending Personal context', async ({ page, isMobile }) => {
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto('/settings')
-  await expect(page.getByRole('heading', { name: /^(Workspaces|Cloud sync)$/ })).toBeVisible()
-  test.skip(await page.getByRole('heading', { name: 'Workspaces', exact: true }).count() === 0, 'Single-notebook build')
+  test.skip(!(await hasWorkspaces(page)), 'Single-notebook build')
   const assistantSettings = page.locator('#settings-ai')
   expect((await page.request.post('/__fixtures/new?ait=1')).ok()).toBe(true)
   await routeOneDrive(page, [], { sockets: new Map(), edits: new Map(), hold: null })
@@ -288,7 +289,7 @@ test('AIT OpenAI keeps managed settings in Basic and asks before sending Persona
   await personalNote.fill('Synthetic Personal note for the assistant')
   await personalNote.blur()
   await waitForPersistedContent(page, saved => saved.days.some(day => day.content_md.includes('Synthetic Personal note')))
-  await page.goto('/settings')
+  await page.goto('/settings?tab=assistant')
   const assistant = assistantSettings.getByRole('button', { name: /^AIT OpenAI/ })
   const model = assistantSettings.getByRole('textbox', { name: 'Model ID', exact: true })
   const thinking = assistantSettings.getByRole('combobox', { name: 'Thinking', exact: true })
@@ -298,11 +299,13 @@ test('AIT OpenAI keeps managed settings in Basic and asks before sending Persona
   await assistant[activate]()
   await expect(assistantSettings.getByRole('link', { name: 'Connect OneDrive with your AIT work email' })).toBeVisible()
   await expect(model).toHaveCount(0)
-  await page.locator('#settings-sync').getByRole('button', { name: /^OneDrive / }).click()
+  await openWorkspaceSettings(page, 'Personal')
+  await openSyncProvider(page, 'OneDrive')
   await page.getByRole('button', { name: 'Connect OneDrive', exact: true }).click()
-  await expect(page).toHaveURL(/\/settings$/)
+  await expect(page).toHaveURL(/\/settings#settings-sync$/)
+  await openAssistantSettings(page)
   await expect(assistant).toContainText('GPT-6.1 Terra · Model default')
-  await expect(assistantSettings.getByRole('heading', { name: 'LLM Provider', exact: true })).toBeVisible()
+  await expect(assistantSettings.getByRole('heading', { name: 'Chat in Rivolo', exact: true })).toBeVisible()
   const layout = await assistant.getByText('GPT-6.1 Terra · Model default', { exact: true }).evaluate((element) => {
     // A sync notice can move the row. Measure all three elements together.
     const row = element.closest('button')
@@ -321,16 +324,11 @@ test('AIT OpenAI keeps managed settings in Basic and asks before sending Persona
   }
   const directProviders = assistantSettings.getByRole('button', { name: /^(Gemini|Claude|OpenAI|OpenAI-compatible) / })
   await expect(directProviders).toHaveCount(0)
-  const syncSettings = page.locator('#settings-sync')
-  const otherSyncProviders = syncSettings.getByRole('button', { name: /^(Dropbox|Google Drive) / })
-  await expect(otherSyncProviders).toHaveCount(0)
-  await syncSettings.getByRole('button', { name: /^OneDrive / })[activate]()
-  await page.getByRole('button', { name: 'Advanced', exact: true })[activate]()
+  const alternatives = assistantSettings.getByText('Other AI providers', { exact: true })
+  await alternatives[activate]()
   await expect(directProviders).toHaveCount(4)
-  await expect(otherSyncProviders).toHaveCount(2)
-  await page.getByRole('button', { name: 'Basic', exact: true })[activate]()
+  await alternatives[activate]()
   await expect(directProviders).toHaveCount(0)
-  await expect(otherSyncProviders).toHaveCount(0)
   if (isMobile) {
     await assistant.tap()
   } else {

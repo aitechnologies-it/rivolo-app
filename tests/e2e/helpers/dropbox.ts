@@ -1,14 +1,10 @@
 import { expect, type Page } from 'playwright/test'
+import { openSyncProvider } from './settings'
 
 export type RemoteArchive = { content: string; rev: string }
 
 // Only external Dropbox HTTP is simulated; callback, exchange and cookie writes
 // use actual Pages handlers. Mutable remote content models a new cloud revision.
-async function openOtherProviders(page: Page) {
-  await expect(page.getByRole('heading', { name: /^(Workspaces|Cloud sync)$/ })).toBeVisible()
-  await page.getByRole('button', { name: 'Advanced', exact: true }).click()
-}
-
 export async function connectDropbox(page: Page, remote: RemoteArchive = {
   content: '<!-- day:2024-01-03 -->\nJanuary 3\n---\n\nCloud fixture\n', rev: 'fixture-rev',
 }) {
@@ -30,15 +26,13 @@ export async function connectDropbox(page: Page, remote: RemoteArchive = {
     if (path === '/2/files/download') return route.fulfill({ body: remote.content, headers: { 'Dropbox-API-Result': JSON.stringify(meta) } })
     throw new Error(`Unexpected browser provider request ${path}`)
   })
-  await page.goto('/settings')
-  await openOtherProviders(page)
-  await page.getByRole('button', { name: /^Dropbox / }).click()
+  await page.goto('/settings#settings-sync')
+  await openSyncProvider(page, 'Dropbox')
   const revision = await page.evaluate(() => localStorage.getItem('rivolo.db.persisted-revision'))
   const exchanged = page.waitForResponse(response => response.url().endsWith('/api/dropbox/exchange'))
   await page.getByRole('button', { name: 'Connect Dropbox', exact: true }).click()
   expect((await exchanged).status()).toBe(200)
-  await expect(page).toHaveURL(/\/settings$/)
-  await page.getByRole('button', { name: /^Dropbox / }).click()
+  await expect(page).toHaveURL(/\/settings#settings-sync$/)
   await expect(page.getByText('Browser Fixture · fixture@example.test', { exact: true })).toBeVisible()
   return revision
 }

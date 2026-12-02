@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { SYNC_PROVIDER_IDS, type SyncProviderId } from '../../lib/syncState'
 
-export const useSyncPanelNavigation = (activeProvider: SyncProviderId | null, ready: boolean) => {
+export const useSyncPanelNavigation = (activeProvider: SyncProviderId | null, ready: boolean, defaultProvider: SyncProviderId = 'dropbox') => {
   const location = useLocation()
   const [providerDraft, selectProvider] = useState<SyncProviderId | null>(null)
   const [openRequest, setOpenRequest] = useState(0)
@@ -25,5 +25,5 @@ export const useSyncPanelNavigation = (activeProvider: SyncProviderId | null, re
     setOpenRequest((request) => request + 1)
   }
 
-  return { provider: providerDraft ?? activeProvider ?? 'dropbox', selectProvider, openPanel, openRequest }
+  return { provider: providerDraft ?? activeProvider ?? defaultProvider, selectProvider, openPanel, openRequest }
 }
