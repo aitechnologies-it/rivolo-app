@@ -46,7 +46,7 @@ const Dot = ({ tone }: { tone: string }) => (
   <span
     aria-hidden="true"
     data-tone={tone}
-    className="workspace-tone h-3 w-3 shrink-0 rounded-full border border-[var(--ws-ring)] bg-[var(--ws-ink)]"
+    className="workspace-tone h-3 w-3 shrink-0 rounded-full border border-[var(--ws-ring)] bg-[var(--ws-swatch)]"
   />
 )
 
@@ -445,7 +445,7 @@ export default function WorkspaceAgentAccessSection({
       )}
 
       {view.state === 'enabled' && tokenOwnerKey && (
-        <div className="mt-4 space-y-4 border-t border-slate-200 pt-4">
+        <div className="mt-4 space-y-4">
           {advanced && (
             <details className="settings-disclosure">
               <DisclosureSummary>Connection details</DisclosureSummary>
