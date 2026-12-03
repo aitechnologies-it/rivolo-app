@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ImportRollbackBackup } from '../../lib/importExport'
-import { assertWorkspaceTakesNotes, getWorkspaceStorage, useWorkspaceStore } from '../../lib/workspaceRuntime'
+import { assertWorkspaceTakesNotes, getWorkspaceStorage } from '../../lib/workspaceRuntime'
 import { claimPrimaryTabForSync } from '../../lib/tabSyncCoordinator'
 import { buttonSecondary } from '../../lib/ui'
 import type { SyncProviderId } from '../../lib/syncState'
@@ -13,6 +13,9 @@ export type CloudVersionHistory = {
 }
 
 type DataSectionProps = {
+  // The notebook whose backups this panel lists and restores; Settings
+  // remounts the panel for another notebook.
+  workspaceId: string
   exportFileName: string
   importStatus: string | null
   onImport: (event: React.ChangeEvent<HTMLInputElement>) => void | Promise<void>
@@ -34,6 +37,7 @@ const formatBackupTime = (timestamp: number) => {
 }
 
 export default function DataSection({
+  workspaceId,
   exportFileName,
   importStatus,
   onImport,
@@ -47,9 +51,6 @@ export default function DataSection({
   const [status, setStatus] = useState<string | null>(null)
   const [restoring, setRestoring] = useState(false)
   const [backupsOpen, setBackupsOpen] = useState(false)
-  // Backups and restores belong to the notebook shown when this panel opened;
-  // Settings remounts it for another notebook.
-  const [workspaceId] = useState(() => useWorkspaceStore.getState().activeId)
 
   useEffect(() => {
     let cancelled = false

@@ -48,7 +48,7 @@ test('OneDrive Agent access follows the daily folder and revokes before changing
   if (workspaceMode) await openWorkspaceSettings(page, 'Personal')
   await openSyncProvider(page, 'OneDrive')
   await activate('Connect OneDrive')
-  await expect(page).toHaveURL(/\/settings#settings-sync$/)
+  await expect(page).toHaveURL(/\/settings(\?workspace=personal)?#settings-sync$/)
   await expect(page.getByText('ari@example.test', { exact: true })).toBeVisible()
   await checkWidth()
 

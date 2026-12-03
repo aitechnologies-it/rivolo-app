@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DataSection from './DataSection'
+import { LEGACY_WORKSPACE_ID } from '../../lib/workspaceIds'
 
 const importExport = vi.hoisted(() => ({
   listRollbackBackups: vi.fn(),
@@ -22,6 +23,7 @@ const backup = {
 
 const renderSection = (overrides: Partial<React.ComponentProps<typeof DataSection>> = {}) => {
   const props: React.ComponentProps<typeof DataSection> = {
+    workspaceId: LEGACY_WORKSPACE_ID,
     exportFileName: 'inbox.md',
     importStatus: null,
     onImport: vi.fn(),

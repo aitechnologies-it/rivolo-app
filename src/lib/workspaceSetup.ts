@@ -92,6 +92,10 @@ const matchingRequest = (oauthState: string | null) => {
   return request && oauthState && request.oauthState === oauthState ? request : null
 }
 
+// Whether this sign-in is the first-run setup the Timeline started, read
+// before completion clears it.
+export const isOneDriveSetupSignIn = (oauthState: string | null) => matchingRequest(oauthState) !== null
+
 // The requested workspaces other than the one that signed in, with the
 // folder each syncs.
 const otherRequested = (request: StoredRequest, signedInWorkspaceId: string) => [

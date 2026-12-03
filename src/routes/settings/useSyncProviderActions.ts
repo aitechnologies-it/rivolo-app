@@ -14,6 +14,9 @@ import { claimPrimaryTabForSync } from '../../lib/tabSyncCoordinator'
 import { blockedPushMessage, pullFromSyncAndRefresh, pushToSyncAndRefresh, recordSyncAttention } from '../../store/syncActions'
 
 type UseSyncProviderActionsParams = {
+  // The notebook these actions change. Settings names it explicitly; it may
+  // be one the Timeline does not show.
+  workspaceId?: string
   provider: SyncProviderId
   activeProvider: SyncProviderId | null
   connected: boolean
@@ -28,6 +31,7 @@ type UseSyncProviderActionsParams = {
 }
 
 export const useSyncProviderActions = ({
+  workspaceId: targetWorkspaceId,
   provider,
   activeProvider,
   connected,
@@ -42,6 +46,9 @@ export const useSyncProviderActions = ({
 }: UseSyncProviderActionsParams) => {
   const label = SYNC_PROVIDER_LABELS[provider]
   const isActive = activeProvider === provider
+  const workspaceFor = () => targetWorkspaceId ?? getActiveWorkspaceId()
+  // A notebook the Timeline does not show syncs quietly; its results show here.
+  const quiet = () => !isActiveWorkspace(workspaceFor())
 
   // Real reveal state for the Advanced force buttons: each flag records that
   // the last manual attempt was refused/blocked, and clears once a later sync
@@ -77,9 +84,9 @@ export const useSyncProviderActions = ({
       return
     }
     if (!requireSafeSyncTab()) return
-    // Sign-in completes into the notebook shown now, even after a redirect,
-    // and into that workspace's own credential.
-    const workspaceId = getActiveWorkspaceId()
+    // Sign-in completes into this notebook, even after a redirect or a
+    // change of selection, and into that workspace's own credential.
+    const workspaceId = workspaceFor()
     const { oneDriveAuth, dropboxAuth, googleDriveAuth, sync } = getWorkspaceProviders(workspaceId)
 
     if (provider === 'onedrive') {
@@ -102,7 +109,6 @@ export const useSyncProviderActions = ({
       void googleDriveAuth.startGoogleDriveAuth()
         .then(async () => {
           await sync.setActiveProviderId('google-drive')
-          if (!isActiveWorkspace(workspaceId)) return
           await loadProviderStates()
           await loadSyncState()
           setStatus('Google Drive connected and activated.')
@@ -121,7 +127,7 @@ export const useSyncProviderActions = ({
     setStatus(null)
     if (!requireSafeSyncTab()) return
     try {
-      const workspaceId = getActiveWorkspaceId()
+      const workspaceId = workspaceFor()
       const keepGrant = provider === 'google-drive' && await isProviderAccountSharedWithOtherWorkspace(workspaceId, provider)
       await getWorkspaceProviders(workspaceId).sync.disconnectProvider(provider, { keepGrant })
       await loadProviderStates()
@@ -158,11 +164,12 @@ export const useSyncProviderActions = ({
   const reportSyncFailure = (operation: 'pull' | 'push', error: unknown) => {
     const message = error instanceof Error ? error.message : `${label} ${operation} failed.`
     setStatus(message)
-    if (provider === 'onedrive' || daily) recordSyncAttention(operation, message)
+    // Attention belongs to the shown notebook; another one reports here.
+    if ((provider === 'onedrive' || daily) && !quiet()) recordSyncAttention(operation, message)
   }
 
   const runPull = async (options: { force: boolean; allowUnsafeImport: boolean }) => {
-    const result = await pullFromSyncAndRefresh(options)
+    const result = await pullFromSyncAndRefresh({ ...options, workspaceId: workspaceFor(), quiet: quiet() })
     await loadProviderStates()
     clearRefusals()
     setStatus(result.status === 'noop' ? `No changes on ${label}.` : 'Pulled and imported.')
@@ -218,11 +225,11 @@ export const useSyncProviderActions = ({
     if (!requireSafeSyncTab()) return
 
     try {
-      const result = await pushToSyncAndRefresh(force)
+      const result = await pushToSyncAndRefresh(force, workspaceFor(), { quiet: quiet() })
       await loadProviderStates()
       if (result.status === 'blocked') {
         setPushBlocked(true)
-        setStatus(blockedPushMessage(result.reason))
+        setStatus(blockedPushMessage(result.reason, label))
         return
       }
       clearRefusals()

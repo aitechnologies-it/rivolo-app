@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { getPendingAuthWorkspaceId } from '../lib/workspaceProviders'
-import { getWorkspaceProviders, isActiveWorkspace, openWorkspaceForCallback } from '../lib/workspaceRuntime'
+import { getWorkspaceProviders, isActiveWorkspace, settingsPathForCallback } from '../lib/workspaceRuntime'
 import { useDropboxStore } from '../store/useDropboxStore'
 import { useSyncStore } from '../store/useSyncStore'
+import { resyncHiddenNotebook } from '../store/workspaceRelays'
 
 export default function DropboxCallback() {
   const navigate = useNavigate()
@@ -26,15 +27,19 @@ export default function DropboxCallback() {
 
     void (async () => {
       try {
-        await openWorkspaceForCallback(workspaceId)
+        // Dropbox is connected from Settings only.
+        const returnPath = await settingsPathForCallback(workspaceId)
         await getWorkspaceProviders(workspaceId).dropboxAuth.completeDropboxAuth(code, state)
         await getWorkspaceProviders(workspaceId).sync.setActiveProviderId('dropbox')
         if (isActiveWorkspace(workspaceId)) {
           await loadDropboxState()
           await loadSyncState()
+        } else {
+          // Connected from Settings while the Timeline shows another notebook.
+          void resyncHiddenNotebook(workspaceId)
         }
         setStatus('Dropbox connected. Redirecting...')
-        navigate('/settings#settings-sync', { replace: true })
+        navigate(returnPath, { replace: true })
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Dropbox connect failed.')
       }

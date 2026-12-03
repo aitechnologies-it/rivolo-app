@@ -1,9 +1,11 @@
 import { moveAgentAccessToDailyNotebook, type AgentAccessWorkspaceRole } from '../lib/agentAccess'
-import { migrateActiveNotebookAndRefresh } from '../store/syncActions'
+import { migrateActiveNotebookAndRefresh, runSyncTargetChange } from '../store/syncActions'
+import { followWorkspace, resyncHiddenNotebook } from '../store/workspaceRelays'
 import { useSyncPanelNavigation } from './settings/useSyncPanelNavigation'
-import { useOneDriveStore } from '../store/useOneDriveStore'
+import { NOTEBOOK_PROGRESS_EVENTS, readNotebookSyncView, useNotebookSyncView, type NotebookSyncView } from './settings/useNotebookSyncView'
+import { updateOneDriveTarget, useOneDriveStore } from '../store/useOneDriveStore'
 import { validateOneDriveTarget } from '../lib/oneDrive'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import AppearanceSection from '../components/settings/AppearanceSection'
 import { appIdentities } from '../lib/appIdentity'
@@ -18,7 +20,7 @@ import {
   assertWorkspaceTakesNotes,
   claimAgentAccessWorkspace,
   findNotebookTargetConflict,
-  getActiveWorkspaceId,
+  getWorkspaceProviders,
   getWorkspaceStorage,
   isActiveWorkspace,
   storedAgentAccessWorkspaceMarker,
@@ -33,7 +35,6 @@ import {
 } from '../lib/workspaceAgentAccess'
 import { WORKSPACE_LABELS } from '../lib/workspacePresentation'
 import { workspaceIdForRole } from '../lib/workspaceRegistry'
-import { dropSettingsPlace, peekSettingsPlace, switchWorkspaceFromSettings } from '../lib/settingsPlace'
 import { fixedWorkspacesEnabled, teamNotebookDefault } from '../lib/deploymentPolicy'
 import WorkspacesSection from '../components/settings/WorkspacesSection'
 import TeamNotebookSetup from '../components/settings/TeamNotebookSetup'
@@ -59,8 +60,8 @@ import { useDatabasePersistFailure } from '../hooks/useDatabasePersistFailure'
 import { useMcpOAuthPending } from './settings/useMcpOAuthPending'
 import { useSyncProviderActions } from './settings/useSyncProviderActions'
 import { useDaysStore } from '../store/useDaysStore'
-import { useDropboxStore } from '../store/useDropboxStore'
-import { useGoogleDriveStore } from '../store/useGoogleDriveStore'
+import { updateDropboxTarget, useDropboxStore } from '../store/useDropboxStore'
+import { updateGoogleDriveTarget, useGoogleDriveStore } from '../store/useGoogleDriveStore'
 import { useSettingsStore } from '../store/useSettingsStore'
 import { useSyncStore } from '../store/useSyncStore'
 
@@ -87,231 +88,190 @@ function getSettingsTab(search: string, hash: string): SettingsTab {
     (params.has('mcp_oauth') && fixedWorkspacesEnabled() ? 'assistant' : 'workspaces')
 }
 
-// How long a kept place is held while late banners settle.
-const SETTINGS_PLACE_SETTLE_MS = 1500
-
-type NotebookSettingsProps = {
-  online: boolean
-  agentAccess: ReturnType<typeof useAgentAccess>
-  oauthPending: ReturnType<typeof useMcpOAuthPending>
+// Banners for the whole page. Sync problems and setup reminders describe the
+// notebook the Timeline shows, whichever notebook Settings has selected.
+function SettingsNotices({ tab, ready, oauthPending }: {
   tab: SettingsTab
-  detailRole: AgentAccessWorkspaceRole | null
-  resolvedLegacyRole: LegacyProfileRoleResolution | null
-  disableAgentAccess: () => Promise<void>
-  pageRef: RefObject<HTMLDivElement | null>
-}
-
-function NotebookSettings({
-  online,
-  agentAccess,
-  oauthPending,
-  tab,
-  detailRole,
-  resolvedLegacyRole,
-  disableAgentAccess,
-  pageRef,
-}: NotebookSettingsProps) {
-  const location = useLocation()
+  ready: boolean
+  oauthPending: ReturnType<typeof useMcpOAuthPending>
+}) {
   const navigate = useNavigate()
-  const loadSettings = useSettingsStore((state) => state.loadSettings)
   const dismissSetupNotice = useSettingsStore((state) => state.dismissSetupNotice)
   const provider = useSettingsStore((state) => state.provider)
   const providerSettings = useSettingsStore((state) => state.providerSettings)
   const llmSecrets = useSettingsStore((state) => state.llmSecrets)
   const aitAssistant = useAitAssistantStore()
   const aitAssistantChoice = useSettingsStore((state) => state.aitAssistantChoice)
+  const dismissedSetupNotices = useSettingsStore((state) => state.dismissedSetupNotices)
   const directAssistantReady = isProviderReady(provider, providerSettings, llmSecrets)
   const managedAssistant = aitAssistantSelected(aitAssistant, aitAssistantChoice, directAssistantReady)
-  const dismissedSetupNotices = useSettingsStore((state) => state.dismissedSetupNotices)
-  const oneDrive = useOneDriveStore()
-  const loadOneDriveState = oneDrive.loadState
-  useEffect(() => {
-    const refresh = () => { void loadOneDriveState().catch(() => undefined) }
-    window.addEventListener('rivolo:onedrive-progress', refresh)
-    return () => window.removeEventListener('rivolo:onedrive-progress', refresh)
-  }, [loadOneDriveState])
-  const [oneDriveTargetDraft, setOneDriveTargetDraft] = useState<string | null>(null)
-  const oneDriveTarget = oneDriveTargetDraft ?? oneDrive.filePath
-  const dropboxFilePath = useDropboxStore((state) => state.filePath)
-  const dropboxRemoteRev = useDropboxStore((state) => state.lastRemoteRev)
-  const dropboxLastSyncAt = useDropboxStore((state) => state.lastSyncAt)
-  const dropboxLocalDirty = useDropboxStore((state) => state.localDirty)
-  const dropboxHasAuth = useDropboxStore((state) => state.hasAuth)
-  const dropboxAccountEmail = useDropboxStore((state) => state.accountEmail)
-  const dropboxAccountName = useDropboxStore((state) => state.accountName)
-  const loadDropboxState = useDropboxStore((state) => state.loadState)
-  const updateFilePath = useDropboxStore((state) => state.updateFilePath)
-  const googleDriveConnected = useGoogleDriveStore((state) => state.connected)
-  const googleDriveFileId = useGoogleDriveStore((state) => state.fileId)
-  const googleDriveFileName = useGoogleDriveStore((state) => state.fileName)
-  const googleDriveRemoteVersion = useGoogleDriveStore((state) => state.lastRemoteVersion)
-  const googleDriveLastSyncAt = useGoogleDriveStore((state) => state.lastSyncAt)
-  const googleDriveLocalDirty = useGoogleDriveStore((state) => state.localDirty)
-  const googleDriveAccountEmail = useGoogleDriveStore((state) => state.accountEmail)
-  const googleDriveAccountName = useGoogleDriveStore((state) => state.accountName)
-  const loadGoogleDriveState = useGoogleDriveStore((state) => state.loadState)
-  const updateGoogleDriveFileName = useGoogleDriveStore((state) => state.updateFileName)
   const activeProvider = useSyncStore((state) => state.activeProvider)
-  const activeSyncStatus = useSyncStore((state) => state.status)
-  const loadSyncState = useSyncStore((state) => state.loadState)
-  const setActiveSyncProvider = useSyncStore((state) => state.setActiveProvider)
-  const syncing = useSyncStore((state) => state.syncing)
   const syncAttention = useSyncStore((state) => state.syncAttention)
   const persistFailureMessage = useDatabasePersistFailure()
+  const workspaceStatus = useWorkspaceStore((state) => state.status)
+  const workspaceView = useWorkspaceStore((state) => state.view)
+  const workspaceRegistry = useWorkspaceStore((state) => state.registry)
+  const activeId = useWorkspaceStore((state) => state.activeId)
+  const workspacesReady = fixedWorkspacesEnabled() && workspaceStatus === 'ready'
+  const shownRole = workspaceRoleOf(workspaceRegistry, activeId)
+
+  // As in the app shell: with workspaces, only an unconnected Team needs
+  // setup (Personal may stay on the device), and sync problems name their
+  // workspace.
+  const setupNotices = getSetupNotices({
+    aiNeedsSetup: managedAssistant ? !aitAssistant.expiresAt : !directAssistantReady,
+    aiSetup: fixedWorkspacesEnabled() ? (aitAssistant.model && aitAssistantChoice !== 'custom' ? 'onedrive' : undefined) : undefined,
+    syncNeedsSetup: activeProvider === null && (!workspacesReady || workspaceView === 'team'),
+    dismissed: dismissedSetupNotices,
+    syncNotice: workspacesReady ? 'team' : 'default',
+  })
+  const attentionItems = buildAttentionItems({
+    persistFailureMessage,
+    syncAttentionMessage: syncAttention?.message
+      ? workspacesReady && shownRole ? `${WORKSPACE_LABELS[shownRole].name}: ${syncAttention.message}` : syncAttention.message
+      : null,
+    activeSyncProvider: activeProvider,
+    setupNotices,
+  })
+
+  return (
+    <>
+      {(oauthPending.view.state === 'pending' ||
+        oauthPending.view.state === 'restart' ||
+        oauthPending.view.state === 'error') && (
+        <McpOAuthPendingBanner
+          view={oauthPending.view}
+          onContinue={oauthPending.continueNow}
+          onCancel={oauthPending.cancel}
+          onRetry={() => {
+            void oauthPending.load()
+          }}
+        />
+      )}
+
+      {ready &&
+        attentionItems.filter((item) =>
+          !item.dismissibleSetupNoticeId ||
+          (!workspacesReady && tab === (item.settingsSectionId === 'settings-ai' ? 'assistant' : 'workspaces')),
+        ).map((item) => (
+          <AttentionBanner
+            key={item.id}
+            item={item}
+            onOpen={() => {
+              // Opens the shown notebook's sync or data, selecting it in
+              // Settings; the Timeline stays as it is.
+              const href = getAttentionSettingsHref(item)
+              if (workspacesReady && shownRole && item.settingsSectionId !== 'settings-ai') {
+                const [route, hash] = href.split('#')
+                navigate(`${route}${route.includes('?') ? '&' : '?'}workspace=${shownRole}#${hash}`, { replace: true })
+              } else {
+                navigate(href, { replace: true })
+              }
+            }}
+            onDismiss={
+              item.dismissibleSetupNoticeId
+                ? () => {
+                    void dismissSetupNotice(item.dismissibleSetupNoticeId!).catch((error) => {
+                      console.error('[Setup reminder dismissal failed]', error)
+                    })
+                  }
+                : undefined
+            }
+          />
+        ))}
+    </>
+  )
+}
+
+type NotebookSettingsProps = {
+  // The notebook these controls read and change, named by ID. It may be one
+  // the Timeline does not show.
+  workspaceId: string
+  online: boolean
+  agentAccess: ReturnType<typeof useAgentAccess>
+  oauthPending: ReturnType<typeof useMcpOAuthPending>
+  resolvedLegacyRole: LegacyProfileRoleResolution | null
+  disableAgentAccess: () => Promise<void>
+  onChanged: () => void
+}
+
+// Cloud sync and Data for one notebook. Settings remounts it for another
+// notebook, so drafts and statuses never carry over.
+function NotebookSettings(props: NotebookSettingsProps) {
+  const { view, refresh } = useNotebookSyncView(props.workspaceId, props.onChanged)
+  if (!view) return <p role="status" className="text-sm text-slate-500">Loading notebook settings…</p>
+  return <LoadedNotebookSettings {...props} notebook={view} refresh={refresh} />
+}
+
+function LoadedNotebookSettings({
+  workspaceId: settingsWorkspaceId,
+  online,
+  agentAccess,
+  oauthPending,
+  resolvedLegacyRole,
+  disableAgentAccess,
+  notebook,
+  refresh,
+}: NotebookSettingsProps & { notebook: NotebookSyncView; refresh: () => Promise<void> }) {
+  const location = useLocation()
+  const { oneDrive, dropbox, googleDrive, activeProvider, status: activeSyncStatus } = notebook
+  const [oneDriveTargetDraft, setOneDriveTargetDraft] = useState<string | null>(null)
+  const oneDriveTarget = oneDriveTargetDraft ?? oneDrive.filePath
+  // Only the shown notebook drives the Timeline's sync indicator and
+  // attention; another notebook reports its own runs here.
+  const shown = useWorkspaceStore((state) => state.activeId === settingsWorkspaceId)
+  const shownSyncing = useSyncStore((state) => state.syncing)
+  const shownAttention = useSyncStore((state) => state.syncAttention)
+  const syncAttention = shown ? shownAttention : null
+  const [running, setRunning] = useState(false)
+  const syncing = (shown && shownSyncing) || running
   const tabSync = useTabSyncState()
 
   const [syncStatus, setSyncStatus] = useState<string | null>(null)
   const [dropboxPathDraft, setDropboxPathDraft] = useState<string | null>(null)
   const [googleDriveFileNameDraft, setGoogleDriveFileNameDraft] = useState<string | null>(null)
-  const [initialLoadDone, setInitialLoadDone] = useState(false)
   const workspaceStatus = useWorkspaceStore((state) => state.status)
-  const workspaceView = useWorkspaceStore((state) => state.view)
   const workspaceRegistry = useWorkspaceStore((state) => state.registry)
-  const selectWorkspaceView = useWorkspaceStore((state) => state.selectView)
-  const switchingWorkspace = useWorkspaceStore((state) => state.switching)
   const workspacesReady = fixedWorkspacesEnabled() && workspaceStatus === 'ready'
-  // This component is remounted for each notebook.
-  const [settingsWorkspaceId] = useState(() => getActiveWorkspaceId())
   const settingsRole = workspaceRoleOf(workspaceRegistry, settingsWorkspaceId)
 
-  const { provider: selectedSyncProvider, selectProvider: setSyncProviderDraft, openPanel: openSyncPanel, openRequest: syncOpenRequest } =
-    useSyncPanelNavigation(activeProvider, initialLoadDone, workspacesReady ? 'onedrive' : 'dropbox')
-  const teamNeedsSetup = workspacesReady && workspaceView === 'team' && !activeProvider
-  const canEditNotebook = !switchingWorkspace && detailRole === workspaceView && detailRole === settingsRole
+  const { provider: selectedSyncProvider, selectProvider: setSyncProviderDraft, openRequest: syncOpenRequest } =
+    useSyncPanelNavigation(activeProvider, true, workspacesReady ? 'onedrive' : 'dropbox')
+  // Team connects before it takes notes, whichever notebook the Timeline shows.
+  const teamNeedsSetup = workspacesReady && settingsRole === 'team' && !activeProvider
 
-  const activateWorkspace = async (role: AgentAccessWorkspaceRole) => {
-    if (!workspaceRegistry) return false
-    const targetId = workspaceIdForRole(workspaceRegistry, role)
-    const anchorId = `settings-workspace-${role}`
-    const switched = await switchWorkspaceFromSettings(
-      { anchorId, sectionId: anchorId },
-      settingsWorkspaceId,
-      targetId,
-      () => selectWorkspaceView(role),
-    )
-    if (switched && targetId === settingsWorkspaceId) {
-      document.getElementById(anchorId)?.focus({ preventScroll: true })
-    }
-    return switched
-  }
-
-  const savedDropboxPath = dropboxFilePath || DEFAULT_DROPBOX_PATH
+  const savedDropboxPath = dropbox.filePath || DEFAULT_DROPBOX_PATH
   const dropboxPath = dropboxPathDraft ?? savedDropboxPath
   const isDropboxPathDirty = dropboxPath.trim() !== savedDropboxPath
-  const savedGoogleDriveFileName = googleDriveFileName || DEFAULT_GOOGLE_DRIVE_FILE_NAME
+  const savedGoogleDriveFileName = googleDrive.fileName || DEFAULT_GOOGLE_DRIVE_FILE_NAME
   const googleFileName = googleDriveFileNameDraft ?? savedGoogleDriveFileName
   const isGoogleFileNameDirty = googleFileName.trim() !== savedGoogleDriveFileName
-
-  // A workspace chosen from inside Settings brings its place to this mount.
-  const [place] = useState(() => peekSettingsPlace(settingsWorkspaceId))
-  // That place, not the address's section link, decides where this mount opens.
-  const skipHashScroll = useRef(place !== null)
-
-  useEffect(() => {
-    if (!place) window.scrollTo(0, 0)
-  }, [place])
-
-  // Restore focus as the new workspace opens, before someone can focus one
-  // of its controls. Late banners can still move the row until they interact.
-  useLayoutEffect(() => {
-    if (!place) return
-    dropSettingsPlace()
-    const anchor = document.getElementById(place.anchorId)
-    const section = document.getElementById(place.sectionId)
-    if (!anchor || !section) return
-    // Something that was above the header lands just below it instead.
-    const headerClearance = Number.parseFloat(getComputedStyle(section).scrollMarginTop) || 0
-    const targetTop = Math.max(place.top, headerClearance)
-    const hold = () => {
-      if (anchor.isConnected) window.scrollBy(0, anchor.getBoundingClientRect().top - targetTop)
-    }
-    hold()
-    const target = anchor.matches('button, [tabindex]') ? anchor : section.querySelector<HTMLElement>('button, input, a[href]')
-    target?.focus({ preventScroll: true })
-
-    const page = pageRef.current
-    if (!page || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(hold)
-    observer.observe(page)
-    const inputs = ['wheel', 'touchstart', 'keydown', 'pointerdown', 'focusin'] as const
-    const release = window.setTimeout(() => stop(), SETTINGS_PLACE_SETTLE_MS)
-    const stop = () => {
-      observer.disconnect()
-      window.clearTimeout(release)
-      for (const input of inputs) window.removeEventListener(input, stop)
-    }
-    for (const input of inputs) window.addEventListener(input, stop, { passive: true })
-    return stop
-  }, [pageRef, place])
-
-  useEffect(() => {
-    void Promise.all([
-      loadSettings(),
-      loadOneDriveState(),
-      loadDropboxState(),
-      loadGoogleDriveState(),
-      loadSyncState(),
-    ]).finally(() => setInitialLoadDone(true))
-  }, [loadOneDriveState, loadDropboxState, loadGoogleDriveState, loadSettings, loadSyncState])
 
   useEffect(() => {
     if (selectedSyncProvider !== 'google-drive') return
     void prepareGoogleDriveAuth().catch(() => undefined)
   }, [selectedSyncProvider])
 
-  const dropboxAccount = useMemo(() => {
-    if (dropboxAccountName && dropboxAccountEmail) {
-      return `${dropboxAccountName} · ${dropboxAccountEmail}`
-    }
-    return dropboxAccountEmail ?? dropboxAccountName ?? '—'
-  }, [dropboxAccountEmail, dropboxAccountName])
+  const accountLabel = (name: string | null, email: string | null) =>
+    name && email ? `${name} · ${email}` : email ?? name ?? '—'
 
-  const dropboxSummary = useMemo(
-    () => ({
-      connected: dropboxHasAuth,
-      lastSync: formatSyncTime(dropboxLastSyncAt),
-      remoteVersion: dropboxRemoteRev ?? '—',
-      dirty: dropboxLocalDirty,
-      account: dropboxAccount,
-      target: activeProvider === 'dropbox' && activeSyncStatus.daily ? activeSyncStatus.targetName ?? savedDropboxPath : savedDropboxPath,
-    }),
-    [
-      activeProvider, activeSyncStatus.daily, activeSyncStatus.targetName,
-      dropboxAccount,
-      dropboxHasAuth,
-      dropboxLastSyncAt,
-      dropboxLocalDirty,
-      dropboxRemoteRev,
-      savedDropboxPath,
-    ],
-  )
+  const dropboxSummary = {
+    connected: dropbox.hasAuth,
+    lastSync: formatSyncTime(dropbox.lastSyncAt),
+    remoteVersion: dropbox.lastRemoteRev ?? '—',
+    dirty: dropbox.localDirty,
+    account: accountLabel(dropbox.accountName, dropbox.accountEmail),
+    target: activeProvider === 'dropbox' && activeSyncStatus.daily ? activeSyncStatus.targetName ?? savedDropboxPath : savedDropboxPath,
+  }
 
-  const googleDriveAccount = useMemo(() => {
-    if (googleDriveAccountName && googleDriveAccountEmail) {
-      return `${googleDriveAccountName} · ${googleDriveAccountEmail}`
-    }
-    return googleDriveAccountEmail ?? googleDriveAccountName ?? '—'
-  }, [googleDriveAccountEmail, googleDriveAccountName])
-
-  const googleDriveSummary = useMemo(
-    () => ({
-      connected: googleDriveConnected,
-      lastSync: formatSyncTime(googleDriveLastSyncAt),
-      remoteVersion: googleDriveRemoteVersion ?? '—',
-      dirty: googleDriveLocalDirty,
-      account: googleDriveAccount,
-      target: activeProvider === 'google-drive' && activeSyncStatus.daily ? activeSyncStatus.targetName ?? getGoogleDrivePath(savedGoogleDriveFileName) : getGoogleDrivePath(savedGoogleDriveFileName),
-    }),
-    [
-      activeProvider, activeSyncStatus.daily, activeSyncStatus.targetName,
-      googleDriveAccount,
-      googleDriveConnected,
-      googleDriveLastSyncAt,
-      googleDriveLocalDirty,
-      googleDriveRemoteVersion,
-      savedGoogleDriveFileName,
-    ],
-  )
+  const googleDriveSummary = {
+    connected: googleDrive.connected,
+    lastSync: formatSyncTime(googleDrive.lastSyncAt),
+    remoteVersion: googleDrive.lastRemoteVersion ?? '—',
+    dirty: googleDrive.localDirty,
+    account: accountLabel(googleDrive.accountName, googleDrive.accountEmail),
+    target: activeProvider === 'google-drive' && activeSyncStatus.daily ? activeSyncStatus.targetName ?? getGoogleDrivePath(savedGoogleDriveFileName) : getGoogleDrivePath(savedGoogleDriveFileName),
+  }
 
   const oneDriveSummary = {
     connected: oneDrive.hasAuth,
@@ -363,16 +323,11 @@ function NotebookSettings({
       ? `Remove ${WORKSPACE_LABELS[settingsRole].name} from Agent access`
       : undefined
 
-  const loadProviderStates = async () => {
-    await Promise.all([loadOneDriveState(), loadDropboxState(), loadGoogleDriveState()])
-  }
-
   const runWithAgentSafety = async (
     actionLabel: string,
     action: () => Promise<void>,
     requiresDisable = agentAccessEnabledHere,
   ) => {
-    let skipped = false
     const useScopedRoleDisable = Boolean(
       workspacesReady &&
         settingsRole &&
@@ -389,6 +344,8 @@ function NotebookSettings({
             `This will ${actionLabel}`,
           )
         : agentAccessDisableWarning(`This will ${actionLabel} and disable Agent access`)
+    // The action names this notebook by ID, so it runs on it even if the
+    // selection or the Timeline changed while Agent access was disabled.
     const result = await runWithAgentAccessSafety({
       statusKnown: agentAccess.statusKnown,
       enabled: requiresDisable,
@@ -397,16 +354,8 @@ function NotebookSettings({
         useScopedRoleDisable && settingsRole
           ? () => agentAccess.disableRole(settingsRole)
           : agentAccess.disable,
-      // An action that waited for confirmation never runs on another notebook.
-      action: async () => {
-        if (!isActiveWorkspace(settingsWorkspaceId)) {
-          skipped = true
-          return
-        }
-        await action()
-      },
+      action,
     })
-    if (skipped) return false
     if (result === 'cancelled') {
       setSyncStatus('No changes were made.')
       return false
@@ -433,11 +382,11 @@ function NotebookSettings({
     if (selectedSyncProvider === 'onedrive') {
       try {
         const nextTarget = validateOneDriveTarget(oneDriveTarget)
-        const conflict = await findNotebookTargetConflict('onedrive', nextTarget)
+        const conflict = await findNotebookTargetConflict('onedrive', nextTarget, settingsWorkspaceId)
         if (conflict) throw new Error(conflict)
         if (!(await runWithAgentSafety(
           'change the sync target',
-          () => oneDrive.updateFilePath(nextTarget),
+          () => runSyncTargetChange(() => updateOneDriveTarget(settingsWorkspaceId, nextTarget)),
           agentAccessBoundToSelectedProvider && nextTarget !== oneDrive.filePath,
         ))) return
         setOneDriveTargetDraft(null)
@@ -447,7 +396,7 @@ function NotebookSettings({
       }
     } else if (selectedSyncProvider === 'dropbox') {
       const nextPath = dropboxPath.trim() || DEFAULT_DROPBOX_PATH
-      const conflict = await findNotebookTargetConflict('dropbox', nextPath)
+      const conflict = await findNotebookTargetConflict('dropbox', nextPath, settingsWorkspaceId)
       if (conflict) {
         setSyncStatus(conflict)
         return
@@ -455,9 +404,7 @@ function NotebookSettings({
       if (
         !(await runWithAgentSafety(
           'change the sync target',
-          async () => {
-            await updateFilePath(nextPath)
-          },
+          () => runSyncTargetChange(() => updateDropboxTarget(settingsWorkspaceId, nextPath)),
           agentAccessBoundToSelectedProvider && selectedTargetDirty,
         ))
       ) {
@@ -478,9 +425,7 @@ function NotebookSettings({
       if (
         !(await runWithAgentSafety(
           'change the sync target',
-          async () => {
-            await updateGoogleDriveFileName(nextFileName)
-          },
+          () => runSyncTargetChange(() => updateGoogleDriveTarget(settingsWorkspaceId, nextFileName)),
           agentAccessBoundToSelectedProvider && selectedTargetDirty,
         ))
       ) {
@@ -488,8 +433,22 @@ function NotebookSettings({
       }
       setGoogleDriveFileNameDraft(null)
     }
-    await loadProviderStates()
-    await loadSyncState()
+    await refresh()
+    resyncInBackground()
+  }
+
+  // A notebook the Timeline does not show syncs its new binding in the
+  // background; the shown one does through its own auto-sync.
+  const resyncInBackground = () => {
+    void resyncHiddenNotebook(settingsWorkspaceId).then(refresh, (error: unknown) => {
+      console.error('[Settings] background sync failed', { workspaceId: settingsWorkspaceId, error })
+    })
+  }
+
+  const setActiveProvider = async (providerId: typeof activeProvider) => {
+    await getWorkspaceProviders(settingsWorkspaceId).sync.setActiveProviderId(providerId)
+    await refresh()
+    resyncInBackground()
   }
 
   const {
@@ -502,6 +461,7 @@ function NotebookSettings({
     pullRefused,
     pushBlocked,
   } = useSyncProviderActions({
+      workspaceId: settingsWorkspaceId,
       provider: selectedSyncProvider,
       activeProvider,
       connected: selectedSummary.connected,
@@ -509,16 +469,28 @@ function NotebookSettings({
       daily: activeProvider === selectedSyncProvider && activeSyncStatus.daily,
       online,
       setStatus: setSyncStatus,
-      loadProviderStates,
-      loadSyncState,
-      setActiveProvider: setActiveSyncProvider,
+      loadProviderStates: refresh,
+      loadSyncState: refresh,
+      setActiveProvider,
       onConnected: async () => {
+        resyncInBackground()
         await oauthPending.continueAfterEnable()
       },
     })
 
+  // Runs for a notebook the Timeline does not show have no header indicator;
+  // this keeps its buttons busy while they run.
+  const whileRunning = (action: () => Promise<void>) => async () => {
+    setRunning(true)
+    try {
+      await action()
+    } finally {
+      setRunning(false)
+    }
+  }
+
   const finishAgentUpgrade = async () => {
-    const { activeProvider: active, status } = useSyncStore.getState()
+    const { activeProvider: active, status } = await readNotebookSyncView(settingsWorkspaceId)
     if (!active || active === 'onedrive' || active !== selectedSyncProvider ||
         !status.daily || !status.notebookChannel) return
     if (status.localDirty || !status.offlineReady) throw new Error('Finish syncing your days before moving Agent access.')
@@ -530,7 +502,10 @@ function NotebookSettings({
     if (activeProvider !== selectedSyncProvider || !online) return
     setSyncStatus(null)
     try {
-      const result = await migrateActiveNotebookAndRefresh()
+      const result = await migrateActiveNotebookAndRefresh({
+        workspaceId: settingsWorkspaceId,
+        quiet: !isActiveWorkspace(settingsWorkspaceId),
+      })
       if (result.status === 'pushed' && result.attention) {
         setSyncStatus(result.attention)
         return
@@ -539,7 +514,8 @@ function NotebookSettings({
     } catch (error) {
       setSyncStatus(error instanceof Error ? error.message : 'Daily sync upgrade failed. Retry when online.')
     } finally {
-      await loadProviderStates()
+      if (!isActiveWorkspace(settingsWorkspaceId)) await followWorkspace(settingsWorkspaceId)
+      await refresh()
     }
   }
 
@@ -555,9 +531,10 @@ function NotebookSettings({
   const handleDisconnectWithAgentSafety = async () => {
     if (activeProvider !== selectedSyncProvider && !agentAccessBoundToSelectedProvider) {
       await handleDisconnect()
+    } else if (!(await runWithAgentSafety(`disconnect ${selectedSyncProvider}`, handleDisconnect))) {
       return
     }
-    await runWithAgentSafety(`disconnect ${selectedSyncProvider}`, handleDisconnect)
+    resyncInBackground()
   }
 
   const handleActivateWithAgentSafety = async () => {
@@ -596,7 +573,7 @@ function NotebookSettings({
       }
     }
     const dailyFolderId = activeSyncStatus.daily ? activeSyncStatus.notebookChannel ?? undefined : undefined
-    const googleFile = googleDriveFileId ?? dailyFolderId
+    const googleFile = googleDrive.fileId ?? dailyFolderId
     const oneDriveFolder = activeProvider === 'onedrive' ? oneDrive.notebookFolder : null
     const enabled = selectedSyncProvider === 'dropbox'
       ? await agentAccess.enable({ provider: 'dropbox', path: savedDropboxPath, dailyFolderId }, settingsWorkspaceId)
@@ -612,197 +589,102 @@ function NotebookSettings({
     await oauthPending.continueAfterEnable()
   }
 
-  // Sync attention belongs to the active provider; only surface it (and the
-  // force action it calls for) while that provider's panel is the one shown.
+  // Sync attention belongs to the active provider of the shown notebook; only
+  // surface it (and the force action it calls for) while that provider's
+  // panel is the one shown.
   const selectedAttention = activeProvider === selectedSyncProvider ? syncAttention : null
 
-  // As in the app shell: with workspaces, only an unconnected Team needs
-  // setup (Personal may stay on the device), and sync problems name their
-  // workspace.
-  const setupNotices = getSetupNotices({
-    aiNeedsSetup: managedAssistant ? !aitAssistant.expiresAt : !directAssistantReady,
-    aiSetup: fixedWorkspacesEnabled() ? (aitAssistant.model && aitAssistantChoice !== 'custom' ? 'onedrive' : undefined) : undefined,
-    syncNeedsSetup: activeProvider === null && (!workspacesReady || workspaceView === 'team'),
-    dismissed: dismissedSetupNotices,
-    syncNotice: workspacesReady ? 'team' : 'default',
-  })
-  const attentionItems = buildAttentionItems({
-    persistFailureMessage,
-    syncAttentionMessage: syncAttention?.message
-      ? workspacesReady && settingsRole ? `${WORKSPACE_LABELS[settingsRole].name}: ${syncAttention.message}` : syncAttention.message
-      : null,
-    activeSyncProvider: activeProvider,
-    setupNotices,
-  })
-
-  const scrollToSection = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
-
+  // Deep links to this notebook's sections land once its controls exist.
   useEffect(() => {
-    if (!initialLoadDone) return
-    if (skipHashScroll.current) {
-      skipHashScroll.current = false
-      return
-    }
     const sectionId = location.hash.slice(1)
-    if (
-      sectionId !== 'settings-ai' &&
-      sectionId !== 'settings-sync' &&
-      sectionId !== 'settings-agent-access' &&
-      sectionId !== 'settings-data'
-    ) return
+    if (sectionId !== 'settings-sync' && sectionId !== 'settings-data') return
     const frame = window.requestAnimationFrame(() => {
       document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [initialLoadDone, location.hash, location.key, syncOpenRequest, canEditNotebook])
-
-  const syncBlock = (
-    <div id="settings-sync" className="scroll-mt-24 space-y-3">
-      <SyncSection
-        recommendedProvider={teamNeedsSetup ? null : workspacesReady ? 'onedrive' : 'dropbox'}
-        setup={teamNeedsSetup ? <TeamNotebookSetup notebook={teamNotebookDefault()} online={online} /> : undefined}
-        isTeamWorkspace={settingsRole === 'team'}
-        providers={teamNeedsSetup ? ['dropbox', 'google-drive'] : undefined}
-        activeProvider={activeProvider}
-        provider={selectedSyncProvider}
-        openRequest={syncOpenRequest}
-        summaries={{
-          onedrive: oneDriveSummary,
-          dropbox: dropboxSummary,
-          'google-drive': googleDriveSummary,
-        }}
-        online={online}
-        syncPaused={!tabSync.isPrimary}
-        attention={selectedAttention?.message ?? null}
-        targetDraft={selectedTarget}
-        targetDirty={selectedTargetDirty}
-        syncBusy={syncing}
-        status={syncStatus ?? (selectedSyncProvider === 'onedrive' ? oneDrive.migrationMessage ?? oneDrive.offlineProgress : null)}
-        advanced
-        daily={activeProvider === selectedSyncProvider && activeSyncStatus.daily}
-        onMigrate={selectedSyncProvider === 'onedrive' ? undefined : handleDailyUpgrade}
-        onMigrateAgent={activeSyncStatus.daily && agentAccessBoundToSelectedProvider &&
-          activeMemberForSettingsRole && !activeMemberForSettingsRole.dailyFolderId ? handleAgentUpgrade : undefined}
-        showForcePull={pullRefused || selectedAttention?.operation === 'pull'}
-        showForcePush={pushBlocked || selectedAttention?.operation === 'push'}
-        onProviderChange={(nextProvider) => {
-          setSyncProviderDraft(nextProvider)
-          setSyncStatus(null)
-        }}
-        onConnect={handleConnectWithAgentSafety}
-        onDisconnect={handleDisconnectWithAgentSafety}
-        onActivate={handleActivateWithAgentSafety}
-        onTargetChange={(value) => {
-          if (selectedSyncProvider === 'onedrive') setOneDriveTargetDraft(value)
-          else if (selectedSyncProvider === 'dropbox') setDropboxPathDraft(value)
-          else setGoogleDriveFileNameDraft(value)
-        }}
-        onSaveTarget={handleSaveSyncTarget}
-        onPull={handlePull}
-        onForcePull={handleForcePull}
-        onPush={handlePush}
-        agentAccess={agentAccessHere ? {
-          view: agentAccess.view,
-          busy: agentAccess.busy,
-          online,
-          targetReady:
-            selectedSyncProvider === 'dropbox'
-              ? Boolean(savedDropboxPath.trim())
-              : selectedSyncProvider === 'onedrive'
-                ? Boolean(oneDrive.notebookFolder)
-                : Boolean(googleDriveFileId || activeSyncStatus.daily && activeSyncStatus.notebookChannel),
-          statusKnown: agentAccess.statusKnown,
-          enabled: agentAccessEnabledHere,
-          boundToProvider: agentAccessBoundToSelectedProvider,
-          hidePanel: workspacesReady,
-          removeActionLabel: removeHereActionLabel,
-          onEnable: handleEnableAgentAccess,
-          onDisable: disableAgentAccess,
-          onRetry: agentAccess.load,
-        } : undefined}
-      />
-    </div>
-  )
+  }, [location.hash, location.key, syncOpenRequest])
 
   return (
     <>
-      {(oauthPending.view.state === 'pending' ||
-        oauthPending.view.state === 'restart' ||
-        oauthPending.view.state === 'error') && (
-        <McpOAuthPendingBanner
-          view={oauthPending.view}
-          onContinue={oauthPending.continueNow}
-          onCancel={oauthPending.cancel}
-          onRetry={() => {
-            void oauthPending.load()
+      <div id="settings-sync" className="scroll-mt-24 space-y-3">
+        <SyncSection
+          recommendedProvider={teamNeedsSetup ? null : workspacesReady ? 'onedrive' : 'dropbox'}
+          setup={teamNeedsSetup ? <TeamNotebookSetup workspaceId={settingsWorkspaceId} notebook={teamNotebookDefault()} online={online} /> : undefined}
+          isTeamWorkspace={settingsRole === 'team'}
+          providers={teamNeedsSetup ? ['dropbox', 'google-drive'] : undefined}
+          activeProvider={activeProvider}
+          provider={selectedSyncProvider}
+          openRequest={syncOpenRequest}
+          summaries={{
+            onedrive: oneDriveSummary,
+            dropbox: dropboxSummary,
+            'google-drive': googleDriveSummary,
           }}
-        />
-      )}
-
-      {initialLoadDone &&
-        attentionItems.filter((item) =>
-          !item.dismissibleSetupNoticeId ||
-          (!workspacesReady && tab === (item.settingsSectionId === 'settings-ai' ? 'assistant' : 'workspaces')),
-        ).map((item) => (
-          <AttentionBanner
-            key={item.id}
-            item={item}
-            onOpen={() => {
-              if (item.settingsSectionId === 'settings-sync' && tab === 'workspaces' && (!workspacesReady || canEditNotebook)) {
-                openSyncPanel(item.syncProvider ?? activeProvider)
-                window.requestAnimationFrame(() => scrollToSection(item.settingsSectionId))
-              } else {
-                const href = getAttentionSettingsHref(item)
-                if (workspacesReady && settingsRole && item.settingsSectionId !== 'settings-ai') {
-                  const [route, hash] = href.split('#')
-                  navigate(`${route}${route.includes('?') ? '&' : '?'}workspace=${settingsRole}#${hash}`)
-                } else {
-                  navigate(href)
-                }
-              }
-            }}
-            onDismiss={
-              item.dismissibleSetupNoticeId
-                ? () => {
-                    void dismissSetupNotice(item.dismissibleSetupNoticeId!).catch((error) => {
-                      console.error('[Setup reminder dismissal failed]', error)
-                    })
-                  }
-                : undefined
+          online={online}
+          syncPaused={!tabSync.isPrimary}
+          attention={selectedAttention?.message ?? null}
+          targetDraft={selectedTarget}
+          targetDirty={selectedTargetDirty}
+          syncBusy={syncing}
+          status={syncStatus ?? (selectedSyncProvider === 'onedrive' ? oneDrive.migrationMessage ?? oneDrive.offlineProgress : null)}
+          advanced
+          daily={activeProvider === selectedSyncProvider && activeSyncStatus.daily}
+          onMigrate={selectedSyncProvider === 'onedrive' ? undefined : whileRunning(handleDailyUpgrade)}
+          onMigrateAgent={activeSyncStatus.daily && agentAccessBoundToSelectedProvider &&
+            activeMemberForSettingsRole && !activeMemberForSettingsRole.dailyFolderId ? handleAgentUpgrade : undefined}
+          showForcePull={pullRefused || selectedAttention?.operation === 'pull'}
+          showForcePush={pushBlocked || selectedAttention?.operation === 'push'}
+          onProviderChange={(nextProvider) => {
+            setSyncProviderDraft(nextProvider)
+            setSyncStatus(null)
+          }}
+          onConnect={handleConnectWithAgentSafety}
+          onDisconnect={handleDisconnectWithAgentSafety}
+          onActivate={handleActivateWithAgentSafety}
+          onTargetChange={(value) => {
+            if (selectedSyncProvider === 'onedrive') setOneDriveTargetDraft(value)
+            else if (selectedSyncProvider === 'dropbox') setDropboxPathDraft(value)
+            else setGoogleDriveFileNameDraft(value)
+          }}
+          onSaveTarget={whileRunning(async () => {
+            try {
+              await handleSaveSyncTarget()
+            } catch (error) {
+              setSyncStatus(error instanceof Error ? error.message : 'Could not save the sync target.')
             }
-          />
-        ))}
-
-      {tab === 'workspaces' && (workspacesReady ? (
-        <div>
-          <WorkspacesSection
-            role={detailRole}
-            refreshKey={`${settingsWorkspaceId}:${syncing}:${activeSyncStatus.lastSyncAt ?? ''}:${activeProvider ?? ''}:${oneDrive.hasAuth}:${dropboxHasAuth}:${googleDriveConnected}`}
-            readyToEdit={canEditNotebook}
-            onActivate={activateWorkspace}
-          >
-            {initialLoadDone ? (
-              <>
-                {syncBlock}
-                <NotebookDataSettings workspaceId={settingsWorkspaceId} role={settingsRole} />
-              </>
-            ) : <p role="status" className="text-sm text-slate-500">Loading notebook settings…</p>}
-          </WorkspacesSection>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {syncBlock}
-          <NotebookDataSettings workspaceId={settingsWorkspaceId} role={null} />
-        </div>
-      ))}
+          })}
+          onPull={whileRunning(handlePull)}
+          onForcePull={whileRunning(handleForcePull)}
+          onPush={(force?: boolean) => whileRunning(() => handlePush(force))()}
+          agentAccess={agentAccessHere ? {
+            view: agentAccess.view,
+            busy: agentAccess.busy,
+            online,
+            targetReady:
+              selectedSyncProvider === 'dropbox'
+                ? Boolean(savedDropboxPath.trim())
+                : selectedSyncProvider === 'onedrive'
+                  ? Boolean(oneDrive.notebookFolder)
+                  : Boolean(googleDrive.fileId || activeSyncStatus.daily && activeSyncStatus.notebookChannel),
+            statusKnown: agentAccess.statusKnown,
+            enabled: agentAccessEnabledHere,
+            boundToProvider: agentAccessBoundToSelectedProvider,
+            hidePanel: workspacesReady,
+            removeActionLabel: removeHereActionLabel,
+            onEnable: handleEnableAgentAccess,
+            onDisable: disableAgentAccess,
+            onRetry: agentAccess.load,
+          } : undefined}
+        />
+      </div>
+      <NotebookDataSettings workspaceId={settingsWorkspaceId} role={workspacesReady ? settingsRole : null} notebook={notebook} refresh={refresh} />
     </>
   )
 }
 
-// Agent access manages both notebooks and stays mounted when the active
-// notebook changes. Sync drafts and data controls reset with their notebook.
+// Agent access manages both notebooks and stays mounted when the selection
+// or the Timeline changes. Sync drafts and data controls reset with their
+// notebook.
 export default function Settings() {
   const location = useLocation()
   const navigate = useNavigate()
@@ -823,16 +705,77 @@ export default function Settings() {
   const workspaceRegistry = useWorkspaceStore((state) => state.registry)
   const activeId = useWorkspaceStore((state) => state.activeId)
   const workspacesReady = fixedWorkspacesEnabled() && workspaceStatus === 'ready'
+  // The notebook Settings edits: the selected one with workspaces, the only
+  // one otherwise. It need not be the one the Timeline shows.
+  const settingsWorkspaceId = workspacesReady
+    ? detailRole && workspaceRegistry ? workspaceIdForRole(workspaceRegistry, detailRole) : null
+    : activeId
+  // Each reload of the edited notebook refreshes the workspace rows' summaries.
+  const [notebookVersion, notebookChanged] = useReducer((version: number) => version + 1, 0)
+  const onNotebookChanged = useCallback(() => notebookChanged(), [])
   const pageRef = useRef<HTMLDivElement>(null)
+  const [initialLoadDone, setInitialLoadDone] = useState(false)
+  const loadSettings = useSettingsStore((state) => state.loadSettings)
   const activeProvider = useSyncStore((state) => state.activeProvider)
+  const loadSyncState = useSyncStore((state) => state.loadState)
   const syncing = useSyncStore((state) => state.syncing)
   const activeSyncStatus = useSyncStore((state) => state.status)
   const oneDrive = useOneDriveStore()
+  const loadOneDriveState = oneDrive.loadState
   const dropboxHasAuth = useDropboxStore((state) => state.hasAuth)
+  const loadDropboxState = useDropboxStore((state) => state.loadState)
   const savedDropboxPath = useDropboxStore((state) => state.filePath) || DEFAULT_DROPBOX_PATH
   const googleDriveConnected = useGoogleDriveStore((state) => state.connected)
   const googleDriveFileId = useGoogleDriveStore((state) => state.fileId)
+  const loadGoogleDriveState = useGoogleDriveStore((state) => state.loadState)
   const savedGoogleDriveFileName = useGoogleDriveStore((state) => state.fileName) || DEFAULT_GOOGLE_DRIVE_FILE_NAME
+
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [])
+
+  // The visible stores describe the Timeline's notebook for the banners and
+  // the app shell.
+  useEffect(() => {
+    void Promise.all([
+      loadSettings(),
+      loadOneDriveState(),
+      loadDropboxState(),
+      loadGoogleDriveState(),
+      loadSyncState(),
+    ]).finally(() => setInitialLoadDone(true))
+  }, [loadOneDriveState, loadDropboxState, loadGoogleDriveState, loadSettings, loadSyncState])
+
+  useEffect(() => {
+    const refreshOneDrive = () => { void loadOneDriveState().catch(() => undefined) }
+    window.addEventListener('rivolo:onedrive-progress', refreshOneDrive)
+    return () => window.removeEventListener('rivolo:onedrive-progress', refreshOneDrive)
+  }, [loadOneDriveState])
+
+  // A notebook the Timeline does not show syncs quietly; its progress still
+  // refreshes the workspace rows and Agent access readiness.
+  useEffect(() => {
+    let timer: number | undefined
+    const changed = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(notebookChanged, 300)
+    }
+    for (const event of NOTEBOOK_PROGRESS_EVENTS) window.addEventListener(event, changed)
+    return () => {
+      window.clearTimeout(timer)
+      for (const event of NOTEBOOK_PROGRESS_EVENTS) window.removeEventListener(event, changed)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!initialLoadDone) return
+    const sectionId = location.hash.slice(1)
+    if (sectionId !== 'settings-ai' && sectionId !== 'settings-agent-access') return
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [initialLoadDone, location.hash, location.key])
 
   useEffect(() => {
     const handleStatus = () => setOnline(navigator.onLine)
@@ -861,6 +804,7 @@ export default function Settings() {
     workspacesReady,
     workspaceRegistry,
     activeId,
+    notebookVersion,
     syncing,
     activeProvider,
     activeSyncStatus.lastSyncAt,
@@ -983,17 +927,29 @@ export default function Settings() {
           ))}
         </nav>
       </header>
-      <NotebookSettings
-        key={`sync:${activeId}`}
-        online={online}
-        agentAccess={agentAccess}
-        oauthPending={oauthPending}
-        tab={tab}
-        detailRole={detailRole}
-        resolvedLegacyRole={resolvedLegacyRole}
-        disableAgentAccess={handleDisableAgentAccess}
-        pageRef={pageRef}
-      />
+      <SettingsNotices tab={tab} ready={initialLoadDone} oauthPending={oauthPending} />
+      {tab === 'workspaces' && (() => {
+        const notebookSettings = settingsWorkspaceId && (
+          <NotebookSettings
+            key={settingsWorkspaceId}
+            workspaceId={settingsWorkspaceId}
+            online={online}
+            agentAccess={agentAccess}
+            oauthPending={oauthPending}
+            resolvedLegacyRole={resolvedLegacyRole}
+            disableAgentAccess={handleDisableAgentAccess}
+            onChanged={onNotebookChanged}
+          />
+        )
+        return workspacesReady ? (
+          <WorkspacesSection
+            role={detailRole}
+            refreshKey={`${notebookVersion}:${activeId}:${syncing}:${activeSyncStatus.lastSyncAt ?? ''}:${activeProvider ?? ''}`}
+          >
+            {notebookSettings}
+          </WorkspacesSection>
+        ) : <div className="space-y-4">{notebookSettings}</div>
+      })()}
       {tab === 'assistant' && <LlmSettings />}
       {workspacesReady && (
         <div hidden={tab !== 'assistant'}>
@@ -1149,43 +1105,40 @@ function AppearanceSettings() {
   )
 }
 
-function NotebookDataSettings({ workspaceId: settingsWorkspaceId, role }: {
+function NotebookDataSettings({ workspaceId: settingsWorkspaceId, role, notebook, refresh }: {
   workspaceId: string
   role: AgentAccessWorkspaceRole | null
+  notebook: NotebookSyncView
+  refresh: () => Promise<void>
 }) {
   const [importStatus, setImportStatus] = useState<string | null>(null)
   const loadTimeline = useDaysStore((state) => state.loadTimeline)
-  const oneDrive = useOneDriveStore()
-  const dropboxFilePath = useDropboxStore((state) => state.filePath)
-  const dropboxHasAuth = useDropboxStore((state) => state.hasAuth)
-  const loadDropboxState = useDropboxStore((state) => state.loadState)
-  const googleDriveConnected = useGoogleDriveStore((state) => state.connected)
-  const googleDriveFolderId = useGoogleDriveStore((state) => state.folderId)
-  const googleDriveFileName = useGoogleDriveStore((state) => state.fileName)
-  const loadGoogleDriveState = useGoogleDriveStore((state) => state.loadState)
-  const activeProvider = useSyncStore((state) => state.activeProvider)
-  const activeSyncStatus = useSyncStore((state) => state.status)
-  const loadSyncState = useSyncStore((state) => state.loadState)
-  const savedDropboxPath = dropboxFilePath || DEFAULT_DROPBOX_PATH
-  const savedGoogleDriveFileName = googleDriveFileName || DEFAULT_GOOGLE_DRIVE_FILE_NAME
+  const { oneDrive, dropbox, googleDrive, activeProvider, status: activeSyncStatus } = notebook
+  const savedDropboxPath = dropbox.filePath || DEFAULT_DROPBOX_PATH
+  const savedGoogleDriveFileName = googleDrive.fileName || DEFAULT_GOOGLE_DRIVE_FILE_NAME
   const cloudHistory: CloudVersionHistory | null =
     activeProvider === 'onedrive' && oneDrive.hasAuth
       ? { provider: 'onedrive', fileName: 'shared notebook folder', url: 'https://onedrive.live.com/' }
-      : activeProvider === 'dropbox' && dropboxHasAuth
+      : activeProvider === 'dropbox' && dropbox.hasAuth
       ? {
           provider: 'dropbox',
           fileName: savedDropboxPath.split('/').pop() || DEFAULT_DROPBOX_PATH.slice(1),
           url: 'https://www.dropbox.com/home',
         }
-      : activeProvider === 'google-drive' && googleDriveConnected
+      : activeProvider === 'google-drive' && googleDrive.connected
         ? {
             provider: 'google-drive',
             fileName: savedGoogleDriveFileName,
-            url: googleDriveFolderId
-              ? `https://drive.google.com/drive/folders/${googleDriveFolderId}`
+            url: googleDrive.folderId
+              ? `https://drive.google.com/drive/folders/${googleDrive.folderId}`
               : 'https://drive.google.com/drive/my-drive',
           }
         : null
+
+  // The Timeline reloads only when it shows the notebook that changed.
+  const reloadShownTimeline = async () => {
+    if (isActiveWorkspace(settingsWorkspaceId)) await loadTimeline()
+  }
 
   const handleImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
@@ -1198,7 +1151,7 @@ function NotebookDataSettings({ workspaceId: settingsWorkspaceId, role }: {
       event.target.value = ''
       return
     }
-    // The file goes to the notebook shown when it was chosen.
+    // The file goes to this notebook by its ID, whichever one the Timeline shows.
     const workspace = getWorkspaceStorage(settingsWorkspaceId)
     const blockedReason = claimPrimaryTabForSync()
     if (blockedReason) {
@@ -1210,8 +1163,8 @@ function NotebookDataSettings({ workspaceId: settingsWorkspaceId, role }: {
     const content = await file.text()
     try {
       const result = await workspace.importer.importMarkdownToDb(content)
-      if (!isActiveWorkspace(workspace.id)) return
-      await loadTimeline()
+      await reloadShownTimeline()
+      await refresh()
       const warningText = result.warnings.length ? ` Warnings: ${result.warnings.join(' ')}` : ''
       setImportStatus(`Imported ${result.imported} day(s).${warningText}`)
     } catch (error) {
@@ -1232,6 +1185,7 @@ function NotebookDataSettings({ workspaceId: settingsWorkspaceId, role }: {
   return (
     <div id="settings-data" className="scroll-mt-24">
       <DataSection
+        workspaceId={settingsWorkspaceId}
         exportFileName={exportFileName}
         importStatus={importStatus}
         onImport={handleImport}
@@ -1239,9 +1193,8 @@ function NotebookDataSettings({ workspaceId: settingsWorkspaceId, role }: {
         cloudHistory={cloudHistory}
         targetName={role ? WORKSPACE_LABELS[role].name : null}
         onRestored={async () => {
-          await loadTimeline()
-          await Promise.all([oneDrive.loadState(), loadDropboxState(), loadGoogleDriveState()])
-          await loadSyncState()
+          await reloadShownTimeline()
+          await refresh()
         }}
       />
     </div>

@@ -18,7 +18,7 @@ vi.mock('../../lib/googleDriveAuth', () => ({
 }))
 vi.mock('../../lib/sync', () => ({ disconnectProvider: vi.fn() }))
 
-const setupActions = (localDirty: boolean) => {
+const setupActions = (localDirty: boolean, workspaceId?: string) => {
   const setStatus = vi.fn()
   const loadProviderStates = vi.fn(async () => undefined)
   const loadSyncState = vi.fn(async () => undefined)
@@ -26,6 +26,7 @@ const setupActions = (localDirty: boolean) => {
   const { result, rerender } = renderHook(
     ({ provider }: { provider: SyncProviderId }) =>
       useSyncProviderActions({
+        workspaceId,
         provider,
         activeProvider: provider,
         connected: true,
@@ -70,7 +71,7 @@ describe('useSyncProviderActions', () => {
     const { result, rerender } = setupActions(true)
     rerender({ provider: 'onedrive' })
     await act(() => result.current.handlePull())
-    expect(syncActions.pullFromSyncAndRefresh).toHaveBeenCalledExactlyOnceWith({ force: false, allowUnsafeImport: false })
+    expect(syncActions.pullFromSyncAndRefresh).toHaveBeenCalledExactlyOnceWith({ force: false, allowUnsafeImport: false, workspaceId: 'legacy', quiet: false })
     expect(result.current.pullRefused).toBe(false)
   })
 
@@ -84,6 +85,22 @@ describe('useSyncProviderActions', () => {
     syncActions.pullFromSyncAndRefresh.mockRejectedValueOnce(new Error('Cannot verify sharing'))
     await act(() => result.current.handleForcePull())
     expect(syncActions.recordSyncAttention).toHaveBeenLastCalledWith('pull', 'Cannot verify sharing')
+  })
+
+  // Settings can edit Team while the Timeline shows another notebook: its
+  // runs go to Team by ID, without the Timeline's indicator or attention.
+  it('runs a notebook the Timeline does not show by its ID and reports here', async () => {
+    const { result, rerender, setStatus } = setupActions(true, 'team-id')
+    rerender({ provider: 'onedrive' })
+    syncActions.pushToSyncAndRefresh.mockRejectedValueOnce(new Error('Check SharePoint folder access'))
+    await act(() => result.current.handlePush(true))
+    expect(syncActions.pushToSyncAndRefresh).toHaveBeenCalledExactlyOnceWith(true, 'team-id', { quiet: true })
+    expect(setStatus).toHaveBeenLastCalledWith('Check SharePoint folder access')
+    await act(() => result.current.handlePull())
+    expect(syncActions.pullFromSyncAndRefresh).toHaveBeenCalledExactlyOnceWith({
+      force: false, allowUnsafeImport: false, workspaceId: 'team-id', quiet: true,
+    })
+    expect(syncActions.recordSyncAttention).not.toHaveBeenCalled()
   })
 
   it('points a safety-blocked pull at Force pull instead of a browser confirm', async () => {
@@ -105,6 +122,8 @@ describe('useSyncProviderActions', () => {
 
     expect(confirm).not.toHaveBeenCalled()
     expect(syncActions.pullFromSyncAndRefresh).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: 'legacy',
+      quiet: false,
       force: false,
       allowUnsafeImport: false,
     })
@@ -236,6 +255,8 @@ describe('useSyncProviderActions', () => {
     await act(() => result.current.handleForcePull())
 
     expect(syncActions.pullFromSyncAndRefresh).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: 'legacy',
+      quiet: false,
       force: true,
       allowUnsafeImport: true,
     })
@@ -249,6 +270,8 @@ describe('useSyncProviderActions', () => {
     await act(() => result.current.handleForcePull())
 
     expect(syncActions.pullFromSyncAndRefresh).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: 'legacy',
+      quiet: false,
       force: true,
       allowUnsafeImport: true,
     })

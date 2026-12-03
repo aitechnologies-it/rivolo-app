@@ -160,9 +160,11 @@ export const createDropboxState = ({ getJsonSetting, updateJsonSetting }: Dropbo
   const finalizeDropboxPushState = async (
     remoteRev: string,
     sourceRevision: number,
+    sourcePath: string | null,
     pushedHash?: string | null,
   ) => {
     await enqueueDropboxStateWrite((current) => {
+      if (current.filePath !== sourcePath) return { next: current, result: current }
       const next = {
         ...current,
         lastRemoteRev: remoteRev,

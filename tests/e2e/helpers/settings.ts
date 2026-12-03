@@ -12,11 +12,8 @@ export async function openWorkspaceSettings(page: Page, workspace: 'Personal' | 
   await page.getByRole('region', { name: 'Workspaces', exact: true })
     .getByRole('link', { name: new RegExp(`^${workspace} `) }).click()
   await expect(page.getByRole('heading', { name: workspace, exact: true })).toBeVisible()
-  const sync = page.locator('#settings-sync')
-  const switchButton = page.getByRole('button', { name: `Switch to ${workspace}`, exact: true })
-  await expect(sync.or(switchButton)).toBeVisible()
-  if (await switchButton.isVisible()) await switchButton.click()
-  await expect(sync).toBeVisible()
+  // Settings edits the chosen notebook in place; the Timeline stays as it was.
+  await expect(page.locator('#settings-sync')).toBeVisible()
 }
 
 export async function openAssistantSettings(page: Page) {

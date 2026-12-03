@@ -18,7 +18,6 @@ const syncActions = vi.hoisted(() => ({
   recordBlockedPush: vi.fn(),
   recordSyncAttention: vi.fn(),
   clearSyncIssue: vi.fn(),
-  catchUpInactiveWorkspaces: vi.fn(async () => undefined),
   pullHiddenWorkspace: vi.fn(async () => undefined),
 }))
 
@@ -30,8 +29,9 @@ vi.mock('../../lib/workspaceRuntime', async () => {
   const oneDriveState = await import('../../lib/oneDriveState')
   const oneDriveEvents = await import('../../lib/oneDriveEvents')
   const editor = await import('../../lib/pendingEditorSaves')
+  const state = { activeId: 'legacy', registry: null }
   return {
-    useWorkspaceStore: (selector: (state: { activeId: string }) => unknown) => selector({ activeId: 'legacy' }),
+    useWorkspaceStore: Object.assign((selector: (state: { activeId: string }) => unknown) => selector(state), { getState: () => state }),
     getWorkspaceProviders: () => ({ sync, oneDriveState, oneDriveEvents, dropbox: {}, googleDrive: {} }),
     getWorkspaceStorage: () => ({ editor }),
     isActiveWorkspace: () => true,
