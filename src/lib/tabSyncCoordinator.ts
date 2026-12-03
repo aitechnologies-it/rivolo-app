@@ -60,7 +60,13 @@ let snapshot: TabSyncSnapshot = {
   databaseStale: false,
 }
 
-const revisionScopes = new Set<{ isStale: () => boolean }>()
+const revisionScopes = new Set<{ isStale: () => boolean; checkPersistedRevision: () => void }>()
+
+// A lock can be granted before the previous tab's storage event arrives.
+export const assertCurrentSyncSnapshots = () => {
+  for (const scope of revisionScopes) scope.checkPersistedRevision()
+  if (anyDatabaseStale()) throw new Error(DATABASE_STALE_RELOAD_MESSAGE)
+}
 const anyDatabaseStale = () => [...revisionScopes].some((scope) => scope.isStale())
 
 const refreshSnapshot = () => {
@@ -84,6 +90,14 @@ export const createDatabaseRevisionScope = (databaseKey?: string, onStale?: () =
   let loaded = false
   let stale = false
   let revision = 0
+  let persistedRevision: string | null = null
+  const readPersistedRevision = () => {
+    try {
+      return getStorage()?.getItem(revisionKey) ?? null
+    } catch {
+      return null
+    }
+  }
   let listening = false
   let channel: BroadcastChannel | null = null
 
@@ -119,7 +133,18 @@ export const createDatabaseRevisionScope = (databaseKey?: string, onStale?: () =
 
   const scope = {
     isStale: () => stale,
+    checkPersistedRevision: () => {
+      if (!loaded || stale) return
+      const current = readPersistedRevision()
+      if (!current || current === persistedRevision) return
+      try {
+        receive(JSON.parse(current))
+      } catch {
+        // Ignore malformed cross-tab state.
+      }
+    },
     beginDatabaseSnapshotLoad: () => {
+      persistedRevision = readPersistedRevision()
       loaded = true
       start()
     },
@@ -132,7 +157,8 @@ export const createDatabaseRevisionScope = (databaseKey?: string, onStale?: () =
         // localStorage below remains the fallback path.
       }
       try {
-        getStorage()?.setItem(revisionKey, JSON.stringify(message))
+        persistedRevision = JSON.stringify(message)
+        getStorage()?.setItem(revisionKey, persistedRevision)
       } catch {
         // BroadcastChannel already handled capable browsers.
       }
