@@ -31,6 +31,15 @@ const stateToView = (state: Awaited<ReturnType<typeof getDropboxState>>) => ({
   accountName: state.accountName,
 })
 
+export type DropboxView = ReturnType<typeof stateToView>
+
+// One notebook's Dropbox state, read by its workspace ID whether or not it is shown.
+export const readDropboxView = async (workspaceId: string) =>
+  stateToView(await getWorkspaceProviders(workspaceId).dropboxState.getDropboxState())
+
+export const updateDropboxTarget = async (workspaceId: string, path: string) =>
+  stateToView(await getWorkspaceProviders(workspaceId).dropboxState.updateDropboxFilePath(path))
+
 export const useDropboxStore = create<DropboxViewState>((set) => ({
   filePath: '',
   lastRemoteRev: null,
@@ -43,12 +52,12 @@ export const useDropboxStore = create<DropboxViewState>((set) => ({
 
   loadState: async () => {
     const workspaceId = getActiveWorkspaceId()
-    const view = stateToView(await getWorkspaceProviders(workspaceId).dropboxState.getDropboxState())
+    const view = await readDropboxView(workspaceId)
     if (isActiveWorkspace(workspaceId)) set(view)
   },
   updateFilePath: async (path: string) => {
     const workspaceId = getActiveWorkspaceId()
-    const view = stateToView(await getWorkspaceProviders(workspaceId).dropboxState.updateDropboxFilePath(path))
+    const view = await updateDropboxTarget(workspaceId, path)
     if (isActiveWorkspace(workspaceId)) set(view)
   },
 }))

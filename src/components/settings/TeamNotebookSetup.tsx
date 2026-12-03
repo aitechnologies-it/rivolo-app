@@ -3,14 +3,11 @@ import type { TeamNotebookDefault } from '../../lib/deploymentPolicy'
 import { validateOneDriveTarget } from '../../lib/oneDrive'
 import { claimPrimaryTabForSync } from '../../lib/tabSyncCoordinator'
 import { buttonPrimary, buttonSecondary } from '../../lib/ui'
-import {
-  findNotebookTargetConflict,
-  getActiveWorkspaceId,
-  getWorkspaceProviders,
-  isActiveWorkspace,
-} from '../../lib/workspaceRuntime'
+import { findNotebookTargetConflict, getWorkspaceProviders } from '../../lib/workspaceRuntime'
 
 type TeamNotebookSetupProps = {
+  // The Team workspace, whether or not the Timeline shows it.
+  workspaceId: string
   // The deployment's Team folder, or null when it names none: then the
   // person enters the folder link first.
   notebook: TeamNotebookDefault | null
@@ -19,7 +16,7 @@ type TeamNotebookSetupProps = {
 
 // First connection of the Team workspace to the deployment's shared OneDrive
 // folder. Other providers and folders stay available in the list below.
-export default function TeamNotebookSetup({ notebook, online }: TeamNotebookSetupProps) {
+export default function TeamNotebookSetup({ workspaceId: teamId, notebook, online }: TeamNotebookSetupProps) {
   const defaultFolder = notebook?.folder ?? ''
   const [folder, setFolder] = useState(defaultFolder)
   const [draft, setDraft] = useState(defaultFolder)
@@ -41,9 +38,8 @@ export default function TeamNotebookSetup({ notebook, online }: TeamNotebookSetu
       return
     }
     setBusy(true)
-    // Team is the workspace shown now; a switch during the checks below must
-    // not move this folder or sign-in to the other one.
-    const teamId = getActiveWorkspaceId()
+    // The folder and sign-in go to Team by its ID, so a change of selection
+    // or Timeline during the checks below cannot move them.
     const { oneDriveState, oneDriveAuth } = getWorkspaceProviders(teamId)
     try {
       // A folder typed but not yet applied is the one meant.
@@ -54,7 +50,6 @@ export default function TeamNotebookSetup({ notebook, online }: TeamNotebookSetu
       }
       const conflict = await findNotebookTargetConflict('onedrive', target, teamId)
       if (conflict) throw new Error(conflict)
-      if (!isActiveWorkspace(teamId)) throw new Error('Open Team to connect its notebook.')
       await oneDriveState.updateOneDriveFilePath(target)
       // Microsoft sign-in redirects back and completes into Team's own credential.
       await oneDriveAuth.startOneDriveAuth()

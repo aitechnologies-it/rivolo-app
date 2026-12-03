@@ -1,6 +1,6 @@
 # Settings edits the selected notebook
 
-Status **wip**. Grounded in `origin/dev` at `adb28fb` (includes #75) on 3 December 2026.
+Status **in review**. Grounded in `origin/dev` at `adb28fb` (includes #75) on 3 December 2026.
 
 ## Outcome
 

@@ -300,6 +300,15 @@ export const openWorkspaceForCallback = async (workspaceId: string) => {
   if (status === 'ready' && role && !isActiveWorkspace(workspaceId)) await store.selectView(role)
 }
 
+// A sign-in started from Settings completes into its notebook and returns to
+// that notebook's Settings. The Timeline keeps showing what it showed.
+export const settingsPathForCallback = async (workspaceId: string) => {
+  await useWorkspaceStore.getState().initialize()
+  const { registry, status } = useWorkspaceStore.getState()
+  const role = status === 'ready' ? workspaceRoleOf(registry, workspaceId) : null
+  return role ? `/settings?workspace=${role}#settings-sync` : '/settings#settings-sync'
+}
+
 // Provider sign-ins are shared by every workspace on this device. Disconnecting
 // one notebook revokes the sign-in only when no other workspace uses it.
 // Whether the other workspace is connected to this provider with the same

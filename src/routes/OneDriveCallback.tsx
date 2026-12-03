@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { getPendingAuthWorkspaceId } from '../lib/workspaceProviders'
-import { discardOneDriveSetup, finishOneDriveSetup, oneDriveSetupConnections } from '../lib/workspaceSetup'
-import { getWorkspaceProviders, isActiveWorkspace, openWorkspaceForCallback } from '../lib/workspaceRuntime'
+import { discardOneDriveSetup, finishOneDriveSetup, isOneDriveSetupSignIn, oneDriveSetupConnections } from '../lib/workspaceSetup'
+import { getWorkspaceProviders, isActiveWorkspace, openWorkspaceForCallback, settingsPathForCallback } from '../lib/workspaceRuntime'
 import { useOneDriveStore } from '../store/useOneDriveStore'
 import { useSyncStore } from '../store/useSyncStore'
+import { resyncHiddenNotebook } from '../store/workspaceRelays'
 
 export default function OneDriveCallback() {
   const navigate = useNavigate()
@@ -28,7 +29,10 @@ export default function OneDriveCallback() {
 
     void (async () => {
       try {
-        await openWorkspaceForCallback(workspaceId)
+        // The Timeline's first-run setup opens the notebook it set up. A
+        // sign-in from Settings returns there and leaves the Timeline as it was.
+        const settingsPath = isOneDriveSetupSignIn(state) ? null : await settingsPathForCallback(workspaceId)
+        if (!settingsPath) await openWorkspaceForCallback(workspaceId)
         // First-run setup also gives Team its own copy of this sign-in.
         const alsoConnect = await oneDriveSetupConnections(workspaceId, state)
         const signIn = await getWorkspaceProviders(workspaceId).oneDriveAuth.completeOneDriveAuth(code, state, alsoConnect)
@@ -36,11 +40,14 @@ export default function OneDriveCallback() {
         if (isActiveWorkspace(workspaceId)) {
           await loadOneDriveState()
           await loadSyncState()
+        } else {
+          // Connected from Settings while the Timeline shows another notebook.
+          void resyncHiddenNotebook(workspaceId)
         }
         // The first-run setup returns to the timeline; Settings otherwise.
         const fromSetup = await finishOneDriveSetup(workspaceId, state, signIn.alsoConnected)
         setStatus('OneDrive connected. Redirecting...')
-        navigate(fromSetup ? '/' : '/settings#settings-sync', { replace: true })
+        navigate(fromSetup || !settingsPath ? '/' : settingsPath, { replace: true })
       } catch (err) {
         discardOneDriveSetup()
         setError(err instanceof Error ? err.message : 'OneDrive connect failed.')

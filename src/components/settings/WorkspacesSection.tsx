@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { buttonPrimary } from '../../lib/ui'
 import { SYNC_PROVIDER_LABELS } from '../../lib/syncState'
 import {
   getWorkspaceProviders,
@@ -102,10 +101,10 @@ const PersonalPalette = ({ value, onChange }: PersonalPaletteProps) => {
 }
 
 type WorkspacesSectionProps = {
+  // The notebook whose sync and data the children edit. Choosing a row here
+  // never changes the Timeline; its own chooser does.
   role: WorkspaceRole | null
   refreshKey: string
-  readyToEdit: boolean
-  onActivate: (role: WorkspaceRole) => Promise<boolean>
   children: ReactNode
 }
 
@@ -125,14 +124,12 @@ function WorkspaceStatus({ status }: { status?: RowStatus }) {
   )
 }
 
-export default function WorkspacesSection({ role, refreshKey, readyToEdit, onActivate, children }: WorkspacesSectionProps) {
+export default function WorkspacesSection({ role, refreshKey, children }: WorkspacesSectionProps) {
   const personalColor = useWorkspaceStore((state) => state.registry?.personalColor ?? 'green')
-  const switching = useWorkspaceStore((state) => state.switching)
   const updatePersonalColor = useWorkspaceStore((state) => state.updatePersonalColor)
   const statuses = useRowStatuses(refreshKey)
   const timelineView = useWorkspaceStore((state) => state.view)
   const [colorError, setColorError] = useState(false)
-  const [switchError, setSwitchError] = useState<WorkspaceRole | null>(null)
 
   const [paletteOpen, setPaletteOpen] = useState(false)
   const paletteId = useId()
@@ -200,7 +197,7 @@ export default function WorkspacesSection({ role, refreshKey, readyToEdit, onAct
                   <span>
                     <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span className="text-base font-semibold text-slate-700 [@media(hover:hover)]:group-hover:underline">{titleFor(item)}</span>
-                      {/* Which notebook the timeline shows, so choosing the
+                      {/* Which notebook the Timeline shows, so editing the
                           other one here never reads as having switched. */}
                       {timelineView === item && (
                         <span className="rounded-full border border-[var(--theme-border-strong)] px-2 py-px text-xs font-semibold text-slate-600">
@@ -237,30 +234,10 @@ export default function WorkspacesSection({ role, refreshKey, readyToEdit, onAct
               as a second centred heading. */}
           <div className="mx-4 flex items-center gap-2 pt-1 sm:mx-1">
             <WorkspaceBadge view={role} personalColor={personalColor} size="option" />
-            {/* Focused programmatically after a switch; keyboard users land
-                here without a ring around plain text. */}
-            <h2 id={`settings-workspace-${role}`} tabIndex={-1} className="scroll-mt-24 text-sm font-semibold text-slate-700 outline-none">{titleFor(role)}</h2>
-            {readyToEdit && <span aria-hidden="true" className="text-sm text-slate-500">· sync and data</span>}
+            <h2 id={`settings-workspace-${role}`} className="scroll-mt-24 text-sm font-semibold text-slate-700">{titleFor(role)}</h2>
+            <span aria-hidden="true" className="text-sm text-slate-500">· sync and data</span>
           </div>
-          {readyToEdit ? children : (
-            <div className="settings-card space-y-3">
-              <p className="text-sm text-slate-600">
-                {/* The row badge already says which notebook is open; only the
-                    read-only All view needs naming here. */}
-                {timelineView === 'all' && 'The timeline is in read-only All view. '}
-                Switch to {titleFor(role)} to manage its sync and notes.
-              </p>
-              <button type="button" className={`${buttonPrimary} min-h-11`} disabled={switching} onClick={() => {
-                setSwitchError(null)
-                void onActivate(role).then((opened) => {
-                  if (!opened) setSwitchError(role)
-                }, () => setSwitchError(role))
-              }}>
-                {switching ? 'Opening workspace…' : `Switch to ${titleFor(role)}`}
-              </button>
-              {switchError === role && <p role="alert" className="text-sm text-rose-600">Could not open {titleFor(role)}. Try again.</p>}
-            </div>
-          )}
+          {children}
         </section>
       )}
     </section>

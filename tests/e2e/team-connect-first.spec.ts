@@ -2,8 +2,9 @@ import { expect, test } from 'playwright/test'
 import { hasWorkspaces } from './helpers/settings'
 import { waitForPersistedContent } from './helpers/persisted'
 
-// Opening Team settings from Personal is read-only until the explicit switch.
-// Team notes still require a connected shared notebook.
+// Team settings open in place from Personal: Team's sync and data are
+// editable while the Timeline keeps Personal. Team notes still require a
+// connected shared notebook.
 test('an unconnected Team notebook connects before anyone writes in it', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Start Today' }).click()
@@ -15,28 +16,28 @@ test('an unconnected Team notebook connects before anyone writes in it', async (
   await page.goto('/settings')
   test.skip(!(await hasWorkspaces(page)), 'Single-notebook build')
 
-  const openTeam = () => page.getByRole('region', { name: 'Workspaces', exact: true })
-    .getByRole('link', { name: /^Team / }).click()
-  await openTeam()
-  await expect(page.getByRole('heading', { name: 'Team', exact: true })).toBeVisible()
   const workspaceRows = page.getByRole('region', { name: 'Workspaces', exact: true })
-  await expect(workspaceRows.getByRole('link', { name: /^Personal / })).toBeVisible()
+  await workspaceRows.getByRole('link', { name: /^Team / }).click()
+  await expect(page).toHaveURL(/\/settings\?workspace=team$/)
+  await expect(page.getByRole('heading', { name: 'Team', exact: true })).toBeVisible()
   await expect(workspaceRows.getByRole('link', { name: /^Team / })).toHaveAttribute('aria-current', 'true')
-  await expect(workspaceRows.getByRole('link', { name: 'Workspaces', exact: true })).toHaveCount(0)
-  await expect(page.locator('#settings-sync')).toHaveCount(0)
-  await expect(page.locator('#settings-data')).toHaveCount(0)
-  await page.getByRole('link', { name: 'Back', exact: true }).click()
-  await expect(personalNote).toContainText('Personal note stays open while browsing settings')
-
-  await page.goto('/settings')
-  await openTeam()
-  await page.getByRole('button', { name: 'Switch to Team', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Team', exact: true })).toBeFocused()
+  await expect(workspaceRows.getByRole('link', { name: /^Personal / })).toContainText('Current timeline')
+  await expect(workspaceRows.getByRole('link', { name: /^Team / })).not.toContainText('Current timeline')
+  await expect(page.getByRole('button', { name: /^Switch to/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Connect Team OneDrive' })).toBeVisible()
   const panels = page.getByRole('region', { name: 'Team', exact: true })
   await expect(panels.locator(':scope > div').last().getByRole('heading', { name: 'Data', exact: true })).toBeVisible()
-
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'team.md', mimeType: 'text/markdown', buffer: Buffer.from('<!-- day:2026-11-29 -->\nImported team note\n'),
+  })
+  await expect(page.getByText('Connect the Team notebook before importing notes into it.')).toBeVisible()
   await page.getByRole('link', { name: 'Back', exact: true }).click()
+  await expect(personalNote).toContainText('Personal note stays open while browsing settings')
+  await expect(page.getByRole('button', { name: /^Change workspace/ })).toHaveAccessibleName('Change workspace · Personal')
+
+  // The Timeline's chooser is the switch; an empty Team asks to connect.
+  await page.getByRole('button', { name: /^Change workspace/ }).click()
+  await page.getByRole('menuitemradio', { name: /^Team/ }).click()
   await expect(page.getByRole('link', { name: 'Connect the Team notebook' })).toBeVisible()
   await expect(page.getByRole('button', { name: /Start Today/ })).toHaveCount(0)
 

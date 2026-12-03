@@ -2,8 +2,8 @@ import type { DailyEvent } from '../lib/dailySyncState'
 import type { NotebookTarget } from '../lib/oneDriveDailyState'
 import type { SyncProviderId } from '../lib/syncState'
 import { targetFromState } from '../lib/oneDriveDailyState'
-import { assertWorkspaceCanSync, getWorkspaceProviders } from '../lib/workspaceRuntime'
-import { pullHiddenWorkspace } from './syncActions'
+import { assertWorkspaceCanSync, getWorkspaceProviders, isActiveWorkspace } from '../lib/workspaceRuntime'
+import { catchUpWorkspace, pullHiddenWorkspace } from './syncActions'
 
 // One live-update connection per connected workspace. A switch does not close
 // it: the shown workspace handles its events in the foreground, and a hidden
@@ -143,3 +143,14 @@ export const releaseForeground = (workspaceId: string) => {
 // before that check.
 export const isWorkspaceCurrent = (workspaceId: string) =>
   Boolean(relays.get(workspaceId)?.live) && Date.now() - (fullCheckedAt.get(workspaceId) ?? 0) < FRESH_FOR_MS
+
+// Settings can connect, retarget or disconnect a notebook the Timeline does
+// not show. That notebook then syncs and follows its live updates in the
+// background, as it would on returning to the foreground; the shown one does
+// this through its auto-sync.
+export const resyncHiddenNotebook = async (workspaceId: string) => {
+  if (isActiveWorkspace(workspaceId)) return
+  if (await catchUpWorkspace(workspaceId)) noteFullCheck(workspaceId)
+  else markNotCurrent(workspaceId)
+  if (!isActiveWorkspace(workspaceId)) await followWorkspace(workspaceId)
+}

@@ -80,6 +80,10 @@ const activeProviderLabel = () => {
   return providerId ? SYNC_PROVIDER_LABELS[providerId] : 'Sync provider'
 }
 
+// Options for a run Settings starts for a named notebook. A notebook that is
+// not shown syncs quietly, without the Timeline's indicator.
+type WorkspaceRunOptions = { workspaceId?: string; quiet?: boolean }
+
 // OneDrive keeps one issue per category (files, relay) so clearing one does not
 // hide another; other providers keep a single attention item.
 export const recordSyncAttention = (
@@ -116,8 +120,7 @@ const clearSyncAttention = () => {
 // These messages render inside the sync-attention alert, which shows its own
 // recovery buttons in both Basic and Advanced mode — so they describe the
 // situation without naming any button that could be absent from the mode.
-export const blockedPushMessage = (reason: 'remote_missing' | 'remote_changed') => {
-  const label = activeProviderLabel()
+export const blockedPushMessage = (reason: 'remote_missing' | 'remote_changed', label = activeProviderLabel()) => {
   return reason === 'remote_missing'
     ? `${label} file is missing. Local data is safe — keep this device's notes to recreate it.`
     : `${label} changed remotely. Choose which copy to keep.`
@@ -130,14 +133,15 @@ export const pullFromSyncAndRefresh = async (options?: {
   force?: boolean
   allowUnsafeImport?: boolean
   dayIds?: string[]
-}) => {
-  const workspace = bindWorkspace()
+} & WorkspaceRunOptions) => {
+  const workspace = bindWorkspace(options?.workspaceId)
   return enqueueSyncOperation('pull', async () => {
     requirePrimarySyncTab()
     const force = options?.force ?? false
     if (!force) {
       const status = await workspace.sync.getActiveProviderStatus()
-      if (status.localDirty && !status.daily && !usesDailySync()) {
+      const daily = workspace.isActive() ? usesDailySync() : (await workspace.sync.getActiveProviderId()) === 'onedrive'
+      if (status.localDirty && !status.daily && !daily) {
         if (workspace.isActive()) await useSyncStore.getState().loadState()
         return { status: 'noop' as const }
       }
@@ -168,10 +172,10 @@ export const pullFromSyncAndRefresh = async (options?: {
       clearSyncAttention()
     }
     return result
-  })
+  }, { quiet: options?.quiet })
 }
 
-export const pushToSyncAndRefresh = async (force = false, workspaceId?: string) => {
+export const pushToSyncAndRefresh = async (force = false, workspaceId?: string, options: Pick<WorkspaceRunOptions, 'quiet'> = {}) => {
   const workspace = bindWorkspace(workspaceId)
   return enqueueSyncOperation('push', async () => {
     requirePrimarySyncTab()
@@ -189,7 +193,7 @@ export const pushToSyncAndRefresh = async (force = false, workspaceId?: string) 
       clearSyncAttention()
     }
     return result
-  })
+  }, options)
 }
 
 // Each notebook keeps its own delayed push and in-flight run, so an edit in
@@ -281,8 +285,8 @@ const usesDailySync = () => {
   return activeProvider === 'onedrive' || Boolean(status.daily)
 }
 
-export const migrateActiveNotebookAndRefresh = () => {
-  const workspace = bindWorkspace()
+export const migrateActiveNotebookAndRefresh = (options: WorkspaceRunOptions = {}) => {
+  const workspace = bindWorkspace(options.workspaceId)
   return enqueueSyncOperation('push', async () => {
     requirePrimarySyncTab()
     try {
@@ -295,7 +299,7 @@ export const migrateActiveNotebookAndRefresh = () => {
         await useSyncStore.getState().loadState()
       }
     }
-  })
+  }, { quiet: options.quiet })
 }
 
 // Before another notebook is shown, start pushing this one's saved edits.
@@ -341,28 +345,40 @@ export const pullHiddenWorkspace = async (workspaceId: string, dayIds?: string[]
 // Workspaces that are not shown catch up when the app returns to the
 // foreground or reconnects; the shown one syncs through useAutoSync. Their
 // problems surface when the workspace is opened and runs its own sync.
+// One workspace that is not shown pushes its edits and pulls, quietly.
+// Resolves whether it completed a pull.
+export const catchUpWorkspace = async (id: string) => {
+  if (!canRunAutoSync() || !navigator.onLine) return false
+  const { sync } = bindWorkspace(id)
+  try {
+    return await enqueueSyncOperation('pull', async () => {
+      if (isActiveWorkspace(id) || getTabSyncBlockReason()) return false
+      const status = await sync.getActiveProviderStatus()
+      if (!status.connected || !status.targetName) return false
+      if (status.localDirty) {
+        const pushed = await sync.pushToSync(false)
+        // A single-file notebook with unpushed edits must not pull over them.
+        if (pushed.status === 'blocked' && !status.daily) return false
+      }
+      const result = await sync.pullFromSync({ force: false })
+      // Opened while the pull ran: show what it brought.
+      if (isActiveWorkspace(id) && result.status === 'pulled') {
+        await useDaysStore.getState().loadTimeline({ preserveWindow: true })
+        await useSyncStore.getState().loadState()
+      }
+      return true
+    }, { quiet: true })
+  } catch (error) {
+    console.warn('[Sync] inactive workspace catch-up failed', { workspaceId: id, error })
+    return false
+  }
+}
+
 export const catchUpInactiveWorkspaces = async () => {
   const { registry, activeId } = useWorkspaceStore.getState()
   if (!registry || !canRunAutoSync() || !navigator.onLine) return
   const inactive = (['personal', 'team'] as const)
     .map((role) => workspaceIdForRole(registry, role))
     .filter((id) => id !== activeId)
-  for (const id of inactive) {
-    const { sync } = bindWorkspace(id)
-    try {
-      await enqueueSyncOperation('pull', async () => {
-        if (isActiveWorkspace(id) || getTabSyncBlockReason()) return
-        const status = await sync.getActiveProviderStatus()
-        if (!status.connected || !status.targetName) return
-        if (status.localDirty) {
-          const pushed = await sync.pushToSync(false)
-          // A single-file notebook with unpushed edits must not pull over them.
-          if (pushed.status === 'blocked' && !status.daily) return
-        }
-        await sync.pullFromSync({ force: false })
-      }, { quiet: true })
-    } catch (error) {
-      console.warn('[Sync] inactive workspace catch-up failed', { workspaceId: id, error })
-    }
-  }
+  for (const id of inactive) await catchUpWorkspace(id)
 }

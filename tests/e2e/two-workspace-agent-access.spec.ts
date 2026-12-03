@@ -160,7 +160,7 @@ test('Personal Dropbox + Team OneDrive: one setup, OAuth consent, single PAT, an
   await openWorkspaceSettings(page, 'Team')
   await page.getByLabel('OneDrive folder link or path').fill('/Team test notebook')
   await page.getByRole('button', { name: 'Connect Team OneDrive', exact: true }).click()
-  await expect(page).toHaveURL(/\/settings#settings-sync$/)
+  await expect(page).toHaveURL(/\/settings\?workspace=team#settings-sync$/)
   await expect(page.getByRole('heading', { name: 'Team', exact: true })).toBeVisible()
   const screenshotDir = process.env.RIVOLO_TWO_WORKSPACE_SCREENSHOTS
   if (screenshotDir) {
@@ -383,7 +383,7 @@ test('Same-account OneDrive folders: two distinct profiles, same-date reads, and
   await openWorkspaceSettings(page, 'Personal')
   await openSyncProvider(page, 'OneDrive')
   await page.getByRole('button', { name: 'Connect OneDrive', exact: true }).click()
-  await expect(page).toHaveURL(/\/settings#settings-sync$/)
+  await expect(page).toHaveURL(/\/settings\?workspace=personal#settings-sync$/)
   await openAssistantSettings(page)
   await expect(page.locator('#settings-agent-access').getByLabel('Include Personal in Agent access')).toBeChecked()
 
@@ -398,7 +398,7 @@ test('Same-account OneDrive folders: two distinct profiles, same-date reads, and
   await teamFolder.fill('/Team test notebook')
   await expect(teamFolder).toHaveValue('/Team test notebook')
   await page.getByRole('button', { name: 'Connect Team OneDrive', exact: true }).click()
-  await expect(page).toHaveURL(/\/settings#settings-sync$/)
+  await expect(page).toHaveURL(/\/settings\?workspace=team#settings-sync$/)
 
   await openAssistantSettings(page)
   const agentSection = page.locator('#settings-agent-access')

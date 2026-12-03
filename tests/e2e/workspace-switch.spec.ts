@@ -95,7 +95,7 @@ const connectWorkspaces = async (page: Page, { waitForPersonalSync = false } = {
   await openWorkspaceSettings(page, 'Personal')
   await openSyncProvider(page, 'OneDrive')
   await page.getByRole('button', { name: 'Connect OneDrive', exact: true }).click()
-  await expect(page).toHaveURL(/\/settings#settings-sync$/)
+  await expect(page).toHaveURL(/\/settings\?workspace=personal#settings-sync$/)
   if (waitForPersonalSync) {
     // Team sign-in unloads the page. Finish Personal's first sync so its
     // verified folder can reconnect to the relay after the redirect.
@@ -105,10 +105,16 @@ const connectWorkspaces = async (page: Page, { waitForPersonalSync = false } = {
   await openWorkspaceSettings(page, 'Team')
   await page.getByLabel('OneDrive folder link or path').fill('/Team')
   await page.getByRole('button', { name: 'Connect Team OneDrive' }).click()
-  await expect(page).toHaveURL(/\/settings#settings-sync$/)
+  await expect(page).toHaveURL(/\/settings\?workspace=team#settings-sync$/)
   await expect(page.getByRole('region', { name: 'Team', exact: true })).toContainText('OneDrive')
   // Keep the new connection's first sync alive while leaving Settings.
   await page.getByRole('link', { name: 'Back', exact: true }).click()
+  // Connecting Team from Settings leaves the Timeline on Personal; its own
+  // chooser opens Team.
+  await expect(page.getByRole('button', { name: 'Change workspace · Personal' })).toBeVisible()
+  await page.getByRole('button', { name: /^Change workspace/ }).click()
+  await page.getByRole('menuitemradio', { name: /^Team/ }).click()
+  await expect(page.getByRole('button', { name: 'Change workspace · Team' })).toBeVisible()
 }
 
 test('switching between two connected OneDrive workspaces', async ({ page }, testInfo) => {
@@ -276,9 +282,12 @@ test('All shows Team authors on demand after switching from Personal', async ({ 
 
   await page.goto('/settings?workspace=team')
   const workspaces = page.getByRole('region', { name: 'Workspaces', exact: true })
-  await expect(workspaces.getByText('The timeline is in read-only All view. Switch to Team to manage its sync and notes.')).toBeVisible()
+  // From the read-only All view, Team's own sync and data are editable in
+  // place and the Timeline stays on All.
   await expect(workspaces.getByText('Current timeline')).toHaveCount(0)
-  await expect(workspaces.getByRole('button', { name: 'Switch to Team' })).toBeVisible()
+  await expect(workspaces.getByRole('button', { name: /^Switch to/ })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Team', exact: true }).locator('#settings-sync')).toContainText('OneDrive')
+  await expect(page.getByRole('region', { name: 'Team', exact: true }).getByRole('heading', { name: 'Data', exact: true })).toBeVisible()
   await page.goBack()
   await expect(all).toBeVisible()
   await switchTo('Team', 't')
@@ -310,7 +319,7 @@ test('AIT OpenAI keeps managed settings visible and asks before sending Personal
   await openWorkspaceSettings(page, 'Personal')
   await openSyncProvider(page, 'OneDrive')
   await page.getByRole('button', { name: 'Connect OneDrive', exact: true }).click()
-  await expect(page).toHaveURL(/\/settings#settings-sync$/)
+  await expect(page).toHaveURL(/\/settings\?workspace=personal#settings-sync$/)
   await openAssistantSettings(page)
   await expect(assistant).toContainText('GPT-6.1 Terra · Model default')
   await expect(assistantSettings.getByRole('heading', { name: 'Chat in Rivolo', exact: true })).toBeVisible()

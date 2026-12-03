@@ -35,6 +35,15 @@ const stateToView = (state: Awaited<ReturnType<typeof getGoogleDriveState>>) => 
   accountName: state.accountName,
 })
 
+export type GoogleDriveView = ReturnType<typeof stateToView>
+
+// One notebook's Google Drive state, read by its workspace ID whether or not it is shown.
+export const readGoogleDriveView = async (workspaceId: string) =>
+  stateToView(await getWorkspaceProviders(workspaceId).googleDriveState.getGoogleDriveState())
+
+export const updateGoogleDriveTarget = async (workspaceId: string, fileName: string) =>
+  stateToView(await getWorkspaceProviders(workspaceId).googleDriveState.updateGoogleDriveFileName(fileName))
+
 export const useGoogleDriveStore = create<GoogleDriveViewState>((set) => ({
   connected: false,
   fileId: null,
@@ -49,12 +58,12 @@ export const useGoogleDriveStore = create<GoogleDriveViewState>((set) => ({
 
   loadState: async () => {
     const workspaceId = getActiveWorkspaceId()
-    const view = stateToView(await getWorkspaceProviders(workspaceId).googleDriveState.getGoogleDriveState())
+    const view = await readGoogleDriveView(workspaceId)
     if (isActiveWorkspace(workspaceId)) set(view)
   },
   updateFileName: async (fileName) => {
     const workspaceId = getActiveWorkspaceId()
-    const view = stateToView(await getWorkspaceProviders(workspaceId).googleDriveState.updateGoogleDriveFileName(fileName))
+    const view = await updateGoogleDriveTarget(workspaceId, fileName)
     if (isActiveWorkspace(workspaceId)) set(view)
   },
 }))
