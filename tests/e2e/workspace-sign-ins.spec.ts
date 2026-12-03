@@ -20,7 +20,7 @@ test('Team signs in to Dropbox with its own credential and leaves Personal signe
   await expect(page).toHaveURL(/\/settings\?workspace=team#settings-sync$/)
   await expect(page.getByRole('heading', { name: 'Team', exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Workspaces', exact: true })
-    .getByRole('link', { name: /^Personal / })).toContainText('Current timeline')
+    .getByRole('link', { name: /^Team / })).toHaveAttribute('aria-current', 'true')
   const names = (await page.context().cookies()).map((cookie) => cookie.name).filter((name) => name.startsWith('rivolo_dropbox_refresh'))
   expect(names).toHaveLength(1)
   expect(names[0]).toMatch(/^rivolo_dropbox_refresh__[0-9a-f-]{36}$/)

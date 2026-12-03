@@ -287,7 +287,7 @@ test('All shows Team authors on demand after switching from Personal', async ({ 
   await workspaces.getByRole('link', { name: /^Team / }).click()
   await expect(page).toHaveURL(/\/settings\?syncProvider=dropbox&workspace=team#settings-sync$/)
   await expect(page.locator('#settings-sync').getByRole('button', { name: /^Dropbox / })).toHaveAttribute('aria-expanded', 'true')
-  await expect(workspaces.getByText('Current timeline')).toHaveCount(0)
+  await expect(workspaces.getByRole('link', { name: /^Team / })).toHaveAttribute('aria-current', 'true')
   await expect(workspaces.getByRole('button', { name: /^Switch to/ })).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Team', exact: true }).locator('#settings-sync')).toContainText('OneDrive')
   await expect(page.getByRole('region', { name: 'Team', exact: true }).getByRole('heading', { name: 'Data', exact: true })).toBeVisible()

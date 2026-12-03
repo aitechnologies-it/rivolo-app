@@ -41,9 +41,9 @@ it('exposes the selected notebook controls while the timeline shows the other', 
   render(view('team'))
   expect(screen.getByText('Sync controls')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /^Switch to/ })).toBeNull()
-  const personal = screen.getByRole('link', { name: /^Personal/ })
-  expect(personal).toHaveTextContent('Current timeline')
-  expect(screen.getByRole('link', { name: /^Team/ })).not.toHaveTextContent('Current timeline')
+  expect(screen.getByRole('link', { name: /^Team/ })).toHaveAttribute('aria-current', 'true')
+  expect(screen.getByRole('link', { name: /^Personal/ })).not.toHaveAttribute('aria-current')
+  expect(screen.queryByText('Current timeline')).not.toBeInTheDocument()
   expect(useWorkspaceStore.getState().view).toBe('personal')
 })
 
