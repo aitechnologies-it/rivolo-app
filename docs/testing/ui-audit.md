@@ -91,3 +91,9 @@ After merging `origin/dev` at `3e1fd28`, all six J5/J6 engine cases passed with 
 The advanced-mode test in `src/components/settings/AppearanceSection.test.tsx` expected the mobile input highlight switch to be visible. The feature originated in `df423c1`. Settings wired the switch to `useSettingsStore`, and `AppShell` exposed the value on the tray for the focus border rules in `src/index.css`.
 
 The Appearance test now guards against the switch returning and still exercises the neighboring background and animation controls. The removal also drops the tray's highlight attributes and the settings key's reads and writes. Existing saved values are inert. The affected UI checks are `npm test -- src/components/settings/AppearanceSection.test.tsx src/components/AppShell.test.tsx src/components/AppShell.escape.test.tsx` and `npm run test:e2e:built -- tests/e2e/local-journeys.spec.ts -g 'J4|J7'`, which cover Appearance and mobile composer navigation.
+
+### Automatic assignment of the legacy notebook
+
+The two role-prompt cases in `src/components/workspaces/WorkspaceChooser.test.tsx` covered focus and selection in the migration dialog added by `4bc437f`. They rendered the chooser used by AppShell and exercised `assignLegacyRole`. Upgrades now assign the existing notebook during startup, so the role dialog and its keyboard path are retired. The remaining chooser tests keep coverage of regular workspace navigation. The runtime tests cover the replacement contract against SQLite and IndexedDB, including preservation of notes and the sync target, empty Personal, an existing Personal assignment, and the startup sync guard.
+
+Run `npm test -- src/lib/workspaceRuntime.test.ts src/components/workspaces/WorkspaceChooser.test.tsx`.

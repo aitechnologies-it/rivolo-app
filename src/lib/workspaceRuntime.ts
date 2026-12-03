@@ -111,7 +111,7 @@ const writeTabView = (view: WorkspaceView, role: WorkspaceRole) => {
   }
 }
 
-export type WorkspaceStatus = 'disabled' | 'loading' | 'needs-role' | 'ready' | 'error'
+export type WorkspaceStatus = 'disabled' | 'loading' | 'ready' | 'error'
 
 type WorkspaceState = {
   status: WorkspaceStatus
@@ -124,7 +124,6 @@ type WorkspaceState = {
   error: string | null
   initialize: () => Promise<void>
   retry: () => Promise<void>
-  assignLegacyRole: (role: WorkspaceRole) => Promise<void>
   selectView: (view: WorkspaceView) => Promise<boolean>
   updatePersonalColor: (color: PersonalColor) => Promise<void>
 }
@@ -174,8 +173,8 @@ const retireSharedSignIns = async () => {
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
-  const applyRegistry = (registry: WorkspaceRegistry) => {
-    const view = readTabView() ?? 'personal'
+  const applyRegistry = (registry: WorkspaceRegistry, initialRole?: WorkspaceRole) => {
+    const view = initialRole ?? readTabView() ?? 'personal'
     const role: WorkspaceRole = view === 'all' ? readTabRole() ?? 'personal' : view
     set({
       status: 'ready',
@@ -199,19 +198,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       initializing ??= (async () => {
         try {
           const saved = await loadWorkspaceRegistry()
-          if (saved) {
-            await retireSharedSignIns()
-            applyRegistry(saved)
-            return
-          }
-          // A fresh or blank installation starts in Personal. A notebook that
-          // already holds notes or a sync binding keeps working as it is
-          // until its owner says which workspace it belongs to.
-          if (await isLegacyNotebookBlank()) {
-            applyRegistry(await initializeWorkspaceRegistry('personal'))
-            return
-          }
-          set({ status: 'needs-role', activeId: LEGACY_WORKSPACE_ID })
+          // Register the original database in place. Only the sibling starts
+          // empty, and a fresh installation still opens in Personal.
+          const registry = saved ?? await initializeWorkspaceRegistry(
+            (await isLegacyNotebookBlank()) ? 'personal' : 'team',
+          )
+          const initialRole = saved ? undefined : registry.legacyRole
+          // Keep the migrating tab on the original notebook even if
+          // sign-in cleanup fails and startup has to be retried.
+          if (initialRole) writeTabView(initialRole, initialRole)
+          await retireSharedSignIns()
+          applyRegistry(registry, initialRole)
         } catch (error) {
           console.error('[Workspaces] initialize failed', { error })
           set({
@@ -230,15 +227,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       if (get().status !== 'error') return
       set({ status: 'loading', error: null })
       await get().initialize()
-    },
-
-    assignLegacyRole: async (role) => {
-      if (get().status !== 'needs-role') return
-      const registry = await initializeWorkspaceRegistry(role)
-      // The legacy notebook stays open. Its role decides which view shows it.
-      const view: WorkspaceView = registry.legacyRole
-      writeTabView(view, registry.legacyRole)
-      set({ status: 'ready', registry, view, activeId: LEGACY_WORKSPACE_ID, error: null })
     },
 
     updatePersonalColor: async (color) => {
@@ -402,8 +390,7 @@ const overlaps = (left: NotebookIdentity, right: NotebookIdentity) => {
   return leftPaths.some((one) => rightPaths.some((other) => pathsOverlap(one, other, sameAccount)))
 }
 
-// A tab still waiting for the role prompt has no registry in memory, but
-// another tab may already have created one and its sibling workspace.
+// Another tab may already have created the registry and its sibling workspace.
 const currentRegistry = async () =>
   useWorkspaceStore.getState().registry ?? (fixedWorkspacesEnabled() ? await loadWorkspaceRegistry() : null)
 
@@ -474,9 +461,6 @@ export const assertWorkspaceCanSync = async (workspaceId: string, relayProvider?
   const status = useWorkspaceStore.getState().status
   if (status === 'loading' || status === 'error') {
     throw new Error('Your workspaces are not open yet, so sync is paused.')
-  }
-  if (status === 'needs-role' && fixedWorkspacesEnabled() && await loadWorkspaceRegistry()) {
-    throw new Error('Workspaces were set up in another tab. Reload this tab to keep syncing.')
   }
   const provider = await getWorkspaceProviders(workspaceId).sync.getActiveProviderId()
   if (relayProvider && relayProvider !== provider) {

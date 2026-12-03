@@ -3,31 +3,21 @@ import { createPortal } from 'react-dom'
 import { isApplePlatform } from '../../lib/device'
 import { lockPageScroll } from '../../lib/pageScrollLock'
 import { isWorkspaceShortcut, WORKSPACE_LABELS, workspaceShortcutLabel } from '../../lib/workspacePresentation'
-import { useWorkspaceStore, type PersonalColor, type WorkspaceRole, type WorkspaceView } from '../../lib/workspaceRuntime'
+import { useWorkspaceStore, type PersonalColor, type WorkspaceView } from '../../lib/workspaceRuntime'
 import WorkspaceBadge from './WorkspaceBadge'
 
 const VIEWS: WorkspaceView[] = ['personal', 'team', 'all']
 
 const titleBadgeLayout = 'relative z-10 inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 px-1.5'
 
-function TitleBadgeContent({ view, personalColor, open, needsRole = false }: {
+function TitleBadgeContent({ view, personalColor, open }: {
   view: WorkspaceView
   personalColor: PersonalColor
   open?: boolean
-  needsRole?: boolean
 }) {
   return (
     <>
-      <span className="relative">
-        <WorkspaceBadge
-          view={needsRole ? 'all' : view}
-          personalColor={personalColor}
-          animateKey={open !== undefined && !needsRole ? view : undefined}
-        />
-        {needsRole && (
-          <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--theme-surface)] bg-[var(--theme-accent)]" />
-        )}
-      </span>
+      <WorkspaceBadge view={view} personalColor={personalColor} animateKey={open !== undefined ? view : undefined} />
       {/* Keep the chevron's space in Settings so the whole title stays put. */}
       <span
         aria-hidden="true"
@@ -53,27 +43,21 @@ type WorkspaceChooserProps = {
   shortcutEnabled: boolean
   // The phone sheet is modal: the shell makes the page behind it inert.
   onSheetOpenChange?: (open: boolean) => void
-  // A one-line summary of the existing notebook, shown in the role prompt.
-  existingNotebook?: string
 }
 
-export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenChange, existingNotebook }: WorkspaceChooserProps) {
+export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenChange }: WorkspaceChooserProps) {
   const status = useWorkspaceStore((state) => state.status)
   const view = useWorkspaceStore((state) => state.view)
   const registry = useWorkspaceStore((state) => state.registry)
   const switching = useWorkspaceStore((state) => state.switching)
   const selectView = useWorkspaceStore((state) => state.selectView)
-  const assignLegacyRole = useWorkspaceStore((state) => state.assignLegacyRole)
   const personalColor = registry?.personalColor ?? 'green'
   const [open, setOpen] = useState(false)
   const [announcement, setAnnouncement] = useState('')
-  const [roleError, setRoleError] = useState<string | null>(null)
-  const [assigning, setAssigning] = useState(false)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
   const optionRefs = useRef(new Map<WorkspaceView, HTMLButtonElement>())
   const panelId = useId()
-  const needsRole = status === 'needs-role'
 
   const restoreFocusRef = useRef(false)
   const close = useCallback((restoreFocus: boolean) => {
@@ -97,21 +81,6 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
       ? `Showing ${WORKSPACE_LABELS[next].name}${next === 'all' ? ', read-only.' : '.'}`
       : 'Could not switch workspace. Your notes are still open.')
   }, [close, selectView, view])
-
-  const assignRole = useCallback(async (role: WorkspaceRole) => {
-    setRoleError(null)
-    setAssigning(true)
-    try {
-      await assignLegacyRole(role)
-      close(true)
-      setAnnouncement(`This notebook is now ${WORKSPACE_LABELS[role].name}.`)
-    } catch (error) {
-      console.error('[Workspaces] role assignment failed', { error })
-      setRoleError('Could not set up workspaces. Your notes are unchanged. Try again.')
-    } finally {
-      setAssigning(false)
-    }
-  }, [assignLegacyRole, close])
 
   const sheetOpen = open && narrow
   useEffect(() => {
@@ -145,7 +114,7 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
         close(true)
         return
       }
-      if (needsRole || switching || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
+      if (switching || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
       const key = event.key.toUpperCase()
       const next = VIEWS.find((candidate) => WORKSPACE_LABELS[candidate].shortcut === key)
       if (!next) return
@@ -155,20 +124,16 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
     }
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [choose, close, needsRole, open, switching])
+  }, [choose, close, open, switching])
 
   // Focus the current workspace when the chooser opens.
   useEffect(() => {
-    if (!open || assigning) return
+    if (!open) return
     const frame = requestAnimationFrame(() => {
-      if (needsRole) {
-        panelRef.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true })
-        return
-      }
       optionRefs.current.get(view)?.focus({ preventScroll: true })
     })
     return () => cancelAnimationFrame(frame)
-  }, [assigning, needsRole, open, view])
+  }, [open, view])
 
   // The desktop menu closes on an outside press; the phone sheet uses its scrim.
   useEffect(() => {
@@ -183,7 +148,7 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
   }, [close, narrow, open])
 
   useEffect(() => {
-    if (!shortcutEnabled || (status !== 'ready' && !needsRole)) return
+    if (!shortcutEnabled || status !== 'ready') return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing || !isWorkspaceShortcut(event)) return
       // Another dialog or popover owns the keyboard.
@@ -193,18 +158,18 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
     }
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [needsRole, shortcutEnabled, status])
+  }, [shortcutEnabled, status])
 
-  if (status !== 'ready' && !needsRole) return null
+  if (status !== 'ready') return null
 
   const handlePanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Tab') {
-      if (!narrow && !needsRole) {
+      if (!narrow) {
         // The menu is one stop: Tab moves on and closes it.
         close(false)
         return
       }
-      // The sheet and the role prompt keep focus inside them.
+      // The sheet keeps focus inside it.
       const focusable = [...(panelRef.current?.querySelectorAll<HTMLElement>('button:not([disabled])') ?? [])]
       if (!focusable.length) return
       const first = focusable[0]
@@ -218,7 +183,7 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
       }
       return
     }
-    if (needsRole || event.nativeEvent.isComposing) return
+    if (event.nativeEvent.isComposing) return
     const current = VIEWS.findIndex((candidate) => optionRefs.current.get(candidate) === document.activeElement)
     const destinations: Record<string, number> = {
       ArrowDown: (current + 1) % VIEWS.length,
@@ -232,9 +197,7 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
     }
   }
 
-  const triggerLabel = needsRole
-    ? 'Set up workspaces'
-    : `Change workspace · ${WORKSPACE_LABELS[view].name}`
+  const triggerLabel = `Change workspace · ${WORKSPACE_LABELS[view].name}`
   const shortcut = workspaceShortcutLabel()
 
   const options = (
@@ -279,46 +242,13 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
     </div>
   )
 
-  const rolePrompt = (
-    <div className="flex flex-col gap-3 p-2" role="group" aria-labelledby={`${panelId}-role-title`}>
-      <div>
-        <p id={`${panelId}-role-title`} className="text-sm font-semibold text-[var(--theme-text)]">Where do these notes belong?</p>
-        <p className="mt-1 text-sm leading-5 text-[var(--theme-text-muted)]">
-          Rivolo now keeps Personal and Team notes apart. Your current notes and their sync stay as they are. The other workspace starts empty.
-        </p>
-        {existingNotebook && (
-          <p className="mt-2 rounded-lg bg-[var(--theme-surface-soft)] px-2.5 py-1.5 text-xs text-[var(--theme-text-muted)]">
-            Current notebook: <span className="font-medium text-[var(--theme-text-soft)]">{existingNotebook}</span>
-          </p>
-        )}
-      </div>
-      <div className="grid grid-cols-2 gap-2">
-        {(['personal', 'team'] as const).map((role) => (
-          <button
-            key={role}
-            type="button"
-            disabled={assigning}
-            onClick={() => void assignRole(role)}
-            className="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface)] px-3 text-sm font-medium text-[var(--theme-text)] transition hover:bg-[var(--theme-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)] disabled:cursor-wait disabled:opacity-60"
-          >
-            <WorkspaceBadge view={role} personalColor={personalColor} size="option" />
-            {WORKSPACE_LABELS[role].name}
-          </button>
-        ))}
-      </div>
-      {roleError && <p role="alert" className="text-sm text-[var(--theme-danger-text)]">{roleError}</p>}
-    </div>
-  )
-
-  const content = needsRole ? rolePrompt : options
-
   return (
     <>
       <button
         ref={triggerRef}
         type="button"
         className={`workspace-trigger hero-ui-fade-up ${titleBadgeLayout} rounded-xl motion-reduce:transition-none text-[var(--theme-text-subtle)] transition hover:text-[var(--theme-text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]`}
-        aria-haspopup={needsRole ? 'dialog' : 'menu'}
+        aria-haspopup={narrow ? 'dialog' : 'menu'}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={triggerLabel}
@@ -331,18 +261,16 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
           setOpen(true)
         }}
       >
-        <TitleBadgeContent view={view} personalColor={personalColor} open={open} needsRole={needsRole} />
+        <TitleBadgeContent view={view} personalColor={personalColor} open={open} />
       </button>
       {open && !narrow && (
         <div
           ref={panelRef}
           id={panelId}
-          role={needsRole ? 'dialog' : undefined}
-          aria-label={needsRole ? 'Set up workspaces' : undefined}
           onKeyDown={handlePanelKeyDown}
-          className={`absolute left-1/2 top-full z-50 mt-1 -translate-x-1/2 rounded-2xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] p-1.5 shadow-[var(--theme-float-shadow)] ${needsRole ? 'w-80' : 'w-72'}`}
+          className="absolute left-1/2 top-full z-50 mt-1 w-72 -translate-x-1/2 rounded-2xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] p-1.5 shadow-[var(--theme-float-shadow)]"
         >
-          {content}
+          {options}
         </div>
       )}
       {open && narrow && createPortal(
@@ -353,13 +281,13 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
             id={panelId}
             role="dialog"
             aria-modal="true"
-            aria-label={needsRole ? 'Set up workspaces' : 'Switch workspace'}
+            aria-label="Switch workspace"
             className="workspace-sheet absolute inset-x-0 bottom-0 rounded-t-3xl border-t border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-2 pt-2 shadow-[var(--theme-float-shadow)]"
           >
             <p className="px-2.5 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-[var(--theme-text-muted)]">
-              {needsRole ? 'Set up workspaces' : 'Workspace'}
+              Workspace
             </p>
-            {content}
+            {options}
           </div>
         </div>,
         document.body,
