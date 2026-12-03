@@ -3,11 +3,49 @@ import { createPortal } from 'react-dom'
 import { isApplePlatform } from '../../lib/device'
 import { lockPageScroll } from '../../lib/pageScrollLock'
 import { isWorkspaceShortcut, WORKSPACE_LABELS, workspaceShortcutLabel } from '../../lib/workspacePresentation'
-import { useWorkspaceStore, type WorkspaceRole, type WorkspaceView } from '../../lib/workspaceRuntime'
+import { useWorkspaceStore, type PersonalColor, type WorkspaceRole, type WorkspaceView } from '../../lib/workspaceRuntime'
 import WorkspaceBadge from './WorkspaceBadge'
 
 const VIEWS: WorkspaceView[] = ['personal', 'team', 'all']
 
+const titleBadgeLayout = 'relative z-10 inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 px-1.5'
+
+function TitleBadgeContent({ view, personalColor, open, needsRole = false }: {
+  view: WorkspaceView
+  personalColor: PersonalColor
+  open?: boolean
+  needsRole?: boolean
+}) {
+  return (
+    <>
+      <span className="relative">
+        <WorkspaceBadge
+          view={needsRole ? 'all' : view}
+          personalColor={personalColor}
+          animateKey={open !== undefined && !needsRole ? view : undefined}
+        />
+        {needsRole && (
+          <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--theme-surface)] bg-[var(--theme-accent)]" />
+        )}
+      </span>
+      {/* Keep the chevron's space in Settings so the whole title stays put. */}
+      <span
+        aria-hidden="true"
+        className={`ml-px h-1.5 w-1.5 border-b-[1.5px] border-r-[1.5px] border-current opacity-80 transition-transform motion-reduce:transition-none ${
+          open ? 'translate-y-px rotate-[225deg]' : '-translate-y-0.5 rotate-45'
+        } ${open === undefined ? 'invisible' : ''}`}
+      />
+    </>
+  )
+}
+
+export function WorkspaceTitleBadge({ view, personalColor }: { view: WorkspaceView; personalColor: PersonalColor }) {
+  return (
+    <span role="img" aria-label={WORKSPACE_LABELS[view].name} className={titleBadgeLayout}>
+      <TitleBadgeContent view={view} personalColor={personalColor} />
+    </span>
+  )
+}
 
 type WorkspaceChooserProps = {
   narrow: boolean
@@ -276,13 +314,10 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
 
   return (
     <>
-      {/* The empty-state hero keeps its own wordmark; the chooser fades in
-          with the rest of the header once the first note exists. */}
-      <span aria-hidden="true" className="workspace-times hero-ui-fade-up relative z-10 px-0.5 text-xs text-[var(--theme-text-subtle)]">×</span>
       <button
         ref={triggerRef}
         type="button"
-        className="workspace-trigger hero-ui-fade-up relative z-10 inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl px-1.5 motion-reduce:transition-none text-[var(--theme-text-subtle)] transition hover:text-[var(--theme-text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]"
+        className={`workspace-trigger hero-ui-fade-up ${titleBadgeLayout} rounded-xl motion-reduce:transition-none text-[var(--theme-text-subtle)] transition hover:text-[var(--theme-text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]`}
         aria-haspopup={needsRole ? 'dialog' : 'menu'}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
@@ -296,20 +331,7 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
           setOpen(true)
         }}
       >
-        <span className="relative">
-          {needsRole
-            ? <WorkspaceBadge view="all" personalColor={personalColor} />
-            : <WorkspaceBadge view={view} personalColor={personalColor} animateKey={view} />}
-          {needsRole && (
-            <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--theme-surface)] bg-[var(--theme-accent)]" />
-          )}
-        </span>
-        <span
-          aria-hidden="true"
-          className={`ml-px h-1.5 w-1.5 border-b-[1.5px] border-r-[1.5px] border-current opacity-80 transition-transform motion-reduce:transition-none ${
-            open ? 'translate-y-px rotate-[225deg]' : '-translate-y-0.5 rotate-45'
-          }`}
-        />
+        <TitleBadgeContent view={view} personalColor={personalColor} open={open} needsRole={needsRole} />
       </button>
       {open && !narrow && (
         <div

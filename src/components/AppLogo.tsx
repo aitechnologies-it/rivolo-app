@@ -8,12 +8,10 @@ type AppLogoProps = {
   size?: 'header' | 'hero' | 'brand'
   logoRef?: Ref<HTMLImageElement>
   animating?: boolean
-  // The workspace chooser replaces the AIT signature in the header.
-  signature?: boolean
 }
 
-export default function AppLogo({ identity, size = 'header', logoRef, animating = false, signature = true }: AppLogoProps) {
-  const isAit = identity === 'ait' && signature
+export default function AppLogo({ identity, size = 'header', logoRef, animating = false }: AppLogoProps) {
+  const isAit = identity === 'ait'
   const hero = size === 'hero'
 
   return (

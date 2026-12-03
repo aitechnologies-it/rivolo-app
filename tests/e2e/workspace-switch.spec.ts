@@ -225,6 +225,39 @@ test('switching between two connected OneDrive workspaces', async ({ page }, tes
   expect(pulls).toEqual([])
 })
 
+test('Team header stays in place between the Timeline and Settings', async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 720 })
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+  await routeOneDrive(page, [], { sockets: new Map(), edits: new Map(), hold: null })
+  await connectWorkspaces(page)
+  await expect(page.getByText('Team note on 2026-11-24', { exact: true })).toBeVisible()
+
+  const header = page.getByRole('banner')
+  const wordmark = header.getByRole('img', { name: 'Rivolo', exact: true })
+  const badge = header.locator('.workspace-badge')
+  const timelineWordmark = await wordmark.boundingBox()
+  const timelineBadge = await badge.boundingBox()
+  expect(timelineWordmark).not.toBeNull()
+  expect(timelineBadge).not.toBeNull()
+
+  const settings = page.getByRole('link', { name: 'Settings', exact: true })
+  if (isMobile) {
+    await page.getByRole('button', { name: /^Menu(?:,|$)/ }).tap()
+    await settings.tap()
+  } else {
+    await settings.click()
+  }
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
+  expect(await wordmark.boundingBox()).toEqual(timelineWordmark)
+  expect(await badge.boundingBox()).toEqual(timelineBadge)
+  await expect(header.getByRole('img', { name: 'Team', exact: true })).toBeVisible()
+  await expect(header.getByRole('button', { name: /^Change workspace/ })).toHaveCount(0)
+
+  await header.getByRole('link', { name: 'Back', exact: true }).press('Enter')
+  await expect(header.getByRole('button', { name: 'Change workspace · Team' })).toBeVisible()
+  expect(await wordmark.boundingBox()).toEqual(timelineWordmark)
+})
+
 test('All shows Team authors on demand after switching from Personal', async ({ page, isMobile }) => {
   if (!isMobile) await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' }))
   await routeOneDrive(page, [], { sockets: new Map(), edits: new Map(), hold: null })
