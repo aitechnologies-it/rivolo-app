@@ -28,6 +28,10 @@ import { compareSourceDays, mergeWorkspacePages, type SourceCursor, type SourceD
 
 const PAGE_SIZE = 20
 const ROLES: WorkspaceRole[] = ['personal', 'team']
+const FIRST_PAGE: Record<WorkspaceRole, SourceCursor> = {
+  personal: { oldest: null, done: false },
+  team: { oldest: null, done: false },
+}
 
 // Matches the day titles in the editable timeline.
 const MAX_WEEKDAY_OFFSET = 14
@@ -124,13 +128,14 @@ export default function AllWorkspacesTimeline() {
   const teamId = registry ? workspaceIdForRole(registry, 'team') : null
   const [authorsSource, setAuthorsSource] = useState<DayAttributionSource | null>(null)
   const [entries, setEntries] = useState<SourceDay[]>([])
-  const [cursors, setCursors] = useState<Record<WorkspaceRole, SourceCursor>>({
-    personal: { oldest: null, done: false },
-    team: { oldest: null, done: false },
-  })
+  const [cursors, setCursors] = useState(FIRST_PAGE)
+  const latestCursors = useRef(FIRST_PAGE)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const retryRefresh = useRef(false)
   const loadingRef = useRef(false)
+  const oldestShown = useRef<string | null>(null)
+  const refreshPending = useRef(false)
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   const todayId = getTodayId()
   const titleFontFamily = useMemo(() => getTitleFontFamily('handlee'), [])
@@ -161,13 +166,38 @@ export default function AllWorkspacesTimeline() {
     return () => { cancelled = true }
   }, [showAuthors, teamId])
 
-  const loadPage = useCallback(async (current: Record<WorkspaceRole, SourceCursor>) => {
-    if (!registry || loadingRef.current) return
+  const loadPage = useCallback(async function loadPage(current?: Record<WorkspaceRole, SourceCursor>) {
+    if (!registry || (current && current !== latestCursors.current)) return
+    const refresh = current === undefined
+    if (loadingRef.current) {
+      if (refresh) refreshPending.current = true
+      return
+    }
+    const start = current ?? FIRST_PAGE
     loadingRef.current = true
     setError(null)
     try {
+      const floor = refresh ? oldestShown.current : null
+      if (floor) {
+        // Preserve the date range already on screen, even if its oldest note
+        // was deleted. Newer notes can arrive in either workspace.
+        const sources = await Promise.all(ROLES.map(async (role) => {
+          const { days } = getWorkspaceStorage(workspaceIdForRole(registry, role))
+          const [current, older] = await Promise.all([days.listDaysSince(floor), days.listDaysBefore(floor, 1)])
+          return { role, current, done: older.length === 0 }
+        }))
+        const updated = sources.flatMap(({ role, current }) => current.map((day) => ({ role, day })))
+        if (updated.length > 0) {
+          const next = { ...FIRST_PAGE }
+          for (const { role, done } of sources) next[role] = { oldest: floor, done }
+          setEntries(updated.sort(compareSourceDays))
+          latestCursors.current = next
+          setCursors(next)
+          return
+        }
+      }
       const pages = await Promise.all(ROLES.map(async (role) => {
-        const cursor = current[role]
+        const cursor = start[role]
         if (cursor.done) return { role, days: [] as Day[] }
         const { days } = getWorkspaceStorage(workspaceIdForRole(registry, role))
         const fetched = cursor.oldest
@@ -175,21 +205,32 @@ export default function AllWorkspacesTimeline() {
           : await days.listDays(PAGE_SIZE)
         return { role, days: fetched }
       }))
-      const { accepted, next } = mergeWorkspacePages(pages, current, PAGE_SIZE)
-      setEntries((previous) => [...previous, ...accepted].sort(compareSourceDays))
+      const { accepted, next } = mergeWorkspacePages(pages, start, PAGE_SIZE)
+      oldestShown.current = accepted.at(-1)?.day.dayId ?? (refresh ? null : oldestShown.current)
+      setEntries((previous) => refresh ? accepted : [...previous, ...accepted].sort(compareSourceDays))
+      latestCursors.current = next
       setCursors(next)
     } catch (loadError) {
       console.error('[All timeline] load failed', { error: loadError })
+      retryRefresh.current = refresh
       setError('Could not read your workspaces. Try again.')
     } finally {
       loadingRef.current = false
       setLoading(false)
+      if (refreshPending.current) {
+        refreshPending.current = false
+        void loadPage()
+      }
     }
   }, [registry])
 
   useEffect(() => {
-    void loadPage({ personal: { oldest: null, done: false }, team: { oldest: null, done: false } })
-  }, [loadPage])
+    if (!registry) return
+    const unsubscribe = ROLES.map((role) => getWorkspaceStorage(workspaceIdForRole(registry, role))
+      .database.subscribeDatabasePersisted(() => { void loadPage() }))
+    void loadPage()
+    return () => unsubscribe.forEach((stop) => stop())
+  }, [loadPage, registry])
 
   // All opens at its newest notes, not at the previous workspace's offset.
   useEffect(() => {
@@ -266,7 +307,7 @@ export default function AllWorkspacesTimeline() {
           <button
             type="button"
             className="inline-flex min-h-11 items-center rounded-full border border-[var(--theme-border)] bg-[var(--theme-surface)] px-4 text-sm font-semibold text-[var(--theme-text)]"
-            onClick={() => void loadPage(cursors)}
+            onClick={() => void loadPage(retryRefresh.current ? undefined : cursors)}
           >
             Try again
           </button>
