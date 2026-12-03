@@ -6,7 +6,6 @@ import AttentionPopover from './app-shell/AttentionPopover'
 import ShortcutsPopover from './app-shell/ShortcutsPopover'
 import PageFind from './app-shell/PageFind'
 import AppLogo from './AppLogo'
-import { SYNC_PROVIDER_LABELS } from '../lib/syncState'
 
 const DISCONNECTED_SYNC_STATUS = { connected: false, targetName: null, localDirty: false }
 import WorkspaceChooser, { WorkspaceTitleBadge } from './workspaces/WorkspaceChooser'
@@ -525,9 +524,9 @@ export default function AppShell() {
   const logoIdentity = fixedWorkspaces ? 'rivolo' : appIdentity
   const showWorkspaceBadge = isSettings && fixedWorkspaces && workspaceStatus === 'ready'
   // The chooser belongs to the timeline title; Settings has its own rows.
-  const showWorkspaceChooser = isHome && fixedWorkspaces && (workspaceStatus === 'ready' || workspaceStatus === 'needs-role')
+  const showWorkspaceChooser = isHome && fixedWorkspaces && workspaceStatus === 'ready'
   // An empty workspace keeps its badge when the other one has notes or sync.
-  const heroCheckWanted = showWorkspaceChooser && workspaceStatus === 'ready' && isTimelineEmpty
+  const heroCheckWanted = showWorkspaceChooser && isTimelineEmpty
   const [heroCheck, setHeroCheck] = useState<{ workspaceId: string; keep: boolean } | null>(null)
   useEffect(() => {
     if (!heroCheckWanted) return
@@ -537,9 +536,7 @@ export default function AppShell() {
     }, () => undefined)
     return () => { cancelled = true }
   }, [activeWorkspaceId, heroCheckWanted])
-  // A notebook waiting for its role keeps the badge: it opens the role prompt.
-  const chooserOnHero = (showWorkspaceChooser && workspaceStatus === 'needs-role') ||
-    (heroCheckWanted && heroCheck?.workspaceId === activeWorkspaceId && heroCheck.keep)
+  const chooserOnHero = heroCheckWanted && heroCheck?.workspaceId === activeWorkspaceId && heroCheck.keep
   const logoLink = (
     <NavLink
       to="/"
@@ -581,9 +578,6 @@ export default function AppShell() {
           narrow={isNarrowViewportMode}
           shortcutEnabled={!isWelcomeVisible || chooserOnHero}
           onSheetOpenChange={setWorkspaceSheetOpen}
-          existingNotebook={activeProvider
-            ? [SYNC_PROVIDER_LABELS[activeProvider], syncStatus.targetName].filter(Boolean).join(' · ')
-            : 'On this device only'}
         />
       ) : <WorkspaceTitleBadge view={workspaceView} personalColor={workspaceRegistry?.personalColor ?? 'green'} />}
     </div>

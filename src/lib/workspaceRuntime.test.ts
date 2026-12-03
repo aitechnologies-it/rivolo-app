@@ -31,26 +31,69 @@ it('starts a blank installation in Personal on the original notebook', async () 
   expect(state.activeId).toBe(storage.db.LEGACY_WORKSPACE_ID)
 })
 
-it('keeps a populated notebook open until its owner names its workspace', async () => {
+it('opens an existing local notebook as Team and creates an empty Personal notebook', async () => {
   const day = '2026-11-28'
   await storage.repository.saveDay(day, 'Existing team note')
   await storage.db.flushDatabaseSave()
   const { useWorkspaceStore, getWorkspaceStorage } = await loadRuntime()
 
   await useWorkspaceStore.getState().initialize()
-  expect(useWorkspaceStore.getState().status).toBe('needs-role')
-  expect(useWorkspaceStore.getState().activeId).toBe(storage.db.LEGACY_WORKSPACE_ID)
-  expect(await useWorkspaceStore.getState().selectView('personal')).toBe(false)
-
-  await useWorkspaceStore.getState().assignLegacyRole('team')
   const named = useWorkspaceStore.getState()
-  expect(named).toMatchObject({ status: 'ready', view: 'team', activeId: storage.db.LEGACY_WORKSPACE_ID })
+  expect(named).toMatchObject({
+    status: 'ready',
+    registry: { legacyRole: 'team' },
+    view: 'team',
+    activeId: storage.db.LEGACY_WORKSPACE_ID,
+  })
+  expect((await storage.repository.getDay(day))?.contentMd).toBe('Existing team note')
 
-  expect(await useWorkspaceStore.getState().selectView('personal')).toBe(true)
+  expect(await named.selectView('personal')).toBe(true)
   const personalId = useWorkspaceStore.getState().activeId
   expect(personalId).toBe(named.registry?.secondaryId)
-  expect(await getWorkspaceStorage(personalId).days.getDay(day)).toBeNull()
-  expect((await storage.repository.getDay(day))?.contentMd).toBe('Existing team note')
+  expect(await getWorkspaceStorage(personalId).days.listDays()).toEqual([])
+})
+
+it('preserves the original sync binding when assigning a connected notebook with no local notes', async () => {
+  const { useWorkspaceStore, getWorkspaceProviders } = await loadRuntime()
+  const legacy = getWorkspaceProviders(storage.db.LEGACY_WORKSPACE_ID)
+  const target = 'https://1drv.ms/f/legacy-team-fixture'
+  await legacy.oneDriveState.updateOneDriveFilePath(target)
+  await legacy.oneDriveState.updateOneDriveState({ connected: true, accountId: 'original-account' })
+  await legacy.sync.setActiveProviderId('onedrive')
+
+  await useWorkspaceStore.getState().initialize()
+  const { registry, view, activeId } = useWorkspaceStore.getState()
+  expect(view).toBe('team')
+  expect(activeId).toBe(storage.db.LEGACY_WORKSPACE_ID)
+  expect(await legacy.sync.getActiveProviderId()).toBe('onedrive')
+  expect(await legacy.oneDriveState.getOneDriveState()).toMatchObject({
+    filePath: target, connected: true, accountId: 'original-account',
+  })
+  expect(await getWorkspaceProviders(registry!.secondaryId).sync.getActiveProviderId()).toBeNull()
+})
+
+it('leaves a previously assigned Personal notebook in Personal', async () => {
+  const { initializeWorkspaceRegistry } = await import('./workspaceRegistry')
+  const existing = await initializeWorkspaceRegistry('personal')
+  await storage.repository.saveDay('2026-11-28', 'Already assigned to Personal')
+  const { useWorkspaceStore } = await loadRuntime()
+
+  await useWorkspaceStore.getState().initialize()
+  expect(useWorkspaceStore.getState()).toMatchObject({
+    registry: existing, view: 'personal', activeId: storage.db.LEGACY_WORKSPACE_ID,
+  })
+})
+
+it('keeps the normal Personal start in a new tab after the Team notebook was already assigned', async () => {
+  const { initializeWorkspaceRegistry } = await import('./workspaceRegistry')
+  const existing = await initializeWorkspaceRegistry('team')
+  await storage.repository.saveDay('2026-11-28', 'Already assigned to Team')
+  const { useWorkspaceStore } = await loadRuntime()
+
+  await useWorkspaceStore.getState().initialize()
+  expect(useWorkspaceStore.getState()).toMatchObject({
+    registry: existing, view: 'personal', activeId: existing.secondaryId,
+  })
 })
 
 it('finishes the left notebook’s writes before showing another one', async () => {
@@ -356,18 +399,17 @@ it('lets an unconnected Team notebook take notes only once it has some or connec
   await expect(assertWorkspaceTakesNotes(teamId)).resolves.toBeUndefined()
 })
 
-it('pauses sync in a tab still asking for a role once another tab sets up workspaces', async () => {
-  await storage.repository.saveDay('2026-11-28', 'Existing note')
-  await storage.db.flushDatabaseSave()
+it('pauses sync until automatic assignment finishes, including concurrent startup calls', async () => {
   const { useWorkspaceStore, assertWorkspaceCanSync } = await loadRuntime()
-  const { initializeWorkspaceRegistry } = await import('./workspaceRegistry')
-  await useWorkspaceStore.getState().initialize()
-  expect(useWorkspaceStore.getState().status).toBe('needs-role')
-  await expect(assertWorkspaceCanSync(storage.db.LEGACY_WORKSPACE_ID)).resolves.toBeUndefined()
+  await storage.repository.saveDay('2026-11-28', 'Existing note')
 
-  // The other tab writes the registry straight to IndexedDB.
-  await initializeWorkspaceRegistry('team')
-  await expect(assertWorkspaceCanSync(storage.db.LEGACY_WORKSPACE_ID)).rejects.toThrow('Reload this tab')
+  const first = useWorkspaceStore.getState().initialize()
+  const second = useWorkspaceStore.getState().initialize()
+  expect(second).toBe(first)
+  await expect(assertWorkspaceCanSync(storage.db.LEGACY_WORKSPACE_ID)).rejects.toThrow('workspaces are not open yet')
+  await first
+  expect(useWorkspaceStore.getState().view).toBe('team')
+  await expect(assertWorkspaceCanSync(storage.db.LEGACY_WORKSPACE_ID)).resolves.toBeUndefined()
 })
 
 it('refuses two notebooks on the same or nested target of one account', async () => {
