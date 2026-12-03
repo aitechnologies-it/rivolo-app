@@ -9,7 +9,7 @@ import AppLogo from './AppLogo'
 import { SYNC_PROVIDER_LABELS } from '../lib/syncState'
 
 const DISCONNECTED_SYNC_STATUS = { connected: false, targetName: null, localDirty: false }
-import WorkspaceChooser from './workspaces/WorkspaceChooser'
+import WorkspaceChooser, { WorkspaceTitleBadge } from './workspaces/WorkspaceChooser'
 import { otherWorkspaceHasContent, usePersonalWorkspaceShown, useWorkspaceStore, workspaceRoleOf } from '../lib/workspaceRuntime'
 import { WORKSPACE_LABELS } from '../lib/workspacePresentation'
 import { fixedWorkspacesEnabled } from '../lib/deploymentPolicy'
@@ -525,8 +525,8 @@ export default function AppShell() {
 
   const isSettings = location.pathname === '/settings'
   const fixedWorkspaces = fixedWorkspacesEnabled()
-  const showTeamBrand = isSettings && workspaceStatus === 'ready' && workspaceView === 'team'
-  const logoIdentity = fixedWorkspaces ? (showTeamBrand ? 'ait' : 'rivolo') : appIdentity
+  const logoIdentity = fixedWorkspaces ? 'rivolo' : appIdentity
+  const showWorkspaceBadge = isSettings && fixedWorkspaces && workspaceStatus === 'ready'
   // The chooser belongs to the timeline title; Settings has its own rows.
   const showWorkspaceChooser = isHome && fixedWorkspaces && (workspaceStatus === 'ready' || workspaceStatus === 'needs-role')
   // An empty workspace keeps its badge when the other one has notes or sync.
@@ -552,9 +552,7 @@ export default function AppShell() {
       aria-label="Home"
       onClick={handleLogoClick}
     >
-      {/* Settings keeps the open Team notebook's identity without adding
-          another workspace switcher. The App icon choice is device-only. */}
-      <AppLogo identity={logoIdentity} signature={!showWorkspaceChooser} />
+      <AppLogo identity={logoIdentity} />
       <svg
         className="logo-current"
         viewBox="0 0 120 12"
@@ -574,20 +572,23 @@ export default function AppShell() {
       </svg>
     </NavLink>
   )
-  const titleControl = showWorkspaceChooser ? (
+  const titleControl = showWorkspaceChooser || showWorkspaceBadge ? (
     <div
       className="workspace-title relative z-10 flex items-center justify-self-center"
       data-keep-chooser={chooserOnHero ? 'true' : undefined}
     >
       {logoLink}
-      <WorkspaceChooser
-        narrow={isNarrowViewportMode}
-        shortcutEnabled={isHome && (!isWelcomeVisible || chooserOnHero)}
-        onSheetOpenChange={setWorkspaceSheetOpen}
-        existingNotebook={activeProvider
-          ? [SYNC_PROVIDER_LABELS[activeProvider], syncStatus.targetName].filter(Boolean).join(' · ')
-          : 'On this device only'}
-      />
+      <span aria-hidden="true" className="workspace-times hero-ui-fade-up relative z-10 px-0.5 text-xs text-[var(--theme-text-subtle)]">×</span>
+      {showWorkspaceChooser ? (
+        <WorkspaceChooser
+          narrow={isNarrowViewportMode}
+          shortcutEnabled={!isWelcomeVisible || chooserOnHero}
+          onSheetOpenChange={setWorkspaceSheetOpen}
+          existingNotebook={activeProvider
+            ? [SYNC_PROVIDER_LABELS[activeProvider], syncStatus.targetName].filter(Boolean).join(' · ')
+            : 'On this device only'}
+        />
+      ) : <WorkspaceTitleBadge view={workspaceView} personalColor={workspaceRegistry?.personalColor ?? 'green'} />}
     </div>
   ) : logoLink
 
