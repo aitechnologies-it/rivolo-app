@@ -194,6 +194,12 @@ const createDatabaseRuntime = (databaseKey: string, journalKey: string, revision
 
   let persistFailureMessage: string | null = null
   const persistFailureListeners = new Set<() => void>()
+  const persistedListeners = new Set<() => void>()
+
+  const subscribeDatabasePersisted = (listener: () => void) => {
+    persistedListeners.add(listener)
+    return () => { persistedListeners.delete(listener) }
+  }
 
   const beginDatabaseMutationBarrier = () => {
     if (databaseMutationBarrier) return
@@ -498,6 +504,7 @@ const createDatabaseRuntime = (databaseKey: string, journalKey: string, revision
     const hasRecoveryConflict = readSessionDraftJournal()?.drafts.some((draft) => draft.recoveryConflict) ?? false
     if (!hasRecoveryConflict) setPersistFailureMessage(null)
     snapshot.resolve()
+    persistedListeners.forEach((listener) => listener())
   }
 
   // All writers export and issue their IDB put in the same synchronous call.
@@ -1113,6 +1120,7 @@ const createDatabaseRuntime = (databaseKey: string, journalKey: string, revision
 
   return {
     subscribeDatabasePersistFailure,
+    subscribeDatabasePersisted,
     getDatabasePersistFailureSnapshot,
     registerPendingDayDraft,
     registerDayDraftRecoveryHandler,
@@ -1166,6 +1174,7 @@ export const listWorkspaceDatabaseRuntimes = () => [...workspaceRuntimes.values(
 
 export const {
   subscribeDatabasePersistFailure,
+  subscribeDatabasePersisted,
   getDatabasePersistFailureSnapshot,
   registerPendingDayDraft,
   registerDayDraftRecoveryHandler,

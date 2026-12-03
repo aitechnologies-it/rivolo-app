@@ -294,9 +294,10 @@ test('Team header stays in place between the Timeline and Settings', async ({ pa
   expect(await wordmark.boundingBox()).toEqual(timelineWordmark)
 })
 
-test('All shows Team authors on demand after switching from Personal', async ({ page, isMobile }) => {
+test('All shows Team authors on demand and refreshes background changes', async ({ page, isMobile }) => {
   if (!isMobile) await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' }))
-  await routeOneDrive(page, [], { sockets: new Map(), edits: new Map(), hold: null })
+  const remote: Remote = { sockets: new Map(), edits: new Map(), hold: null }
+  await routeOneDrive(page, [], remote)
   await connectWorkspaces(page)
 
   const chooser = page.getByRole('button', { name: /^Change workspace/ })
@@ -348,6 +349,17 @@ test('All shows Team authors on demand after switching from Personal', async ({ 
   await expect(authors).toHaveAttribute('aria-pressed', 'false')
   if (isMobile) await closeMobileMenu()
   await expect(teamAuthor).toHaveCount(0)
+
+  await expect.poll(() => remote.sockets.has('team-folder')).toBe(true)
+  remote.edits.set('team-folder-2026-11-24', 'Team note refreshed while All stayed open')
+  remote.sockets.get('team-folder')!.send(JSON.stringify({
+    type: 'day-changed', item: '/drives/fixture-drive/items/team-folder-2026-11-24',
+    dayId: '2026-11-24', revision: 'v2', sender: 'teammate',
+  }))
+  await expect(all.getByText('Team note refreshed while All stayed open')).toBeVisible()
+  await expect(all.getByText('Team note on 2026-11-24')).toHaveCount(0)
+  await expect(all.getByText('Personal note on 2026-11-24')).toBeVisible()
+  await expect(chooser).toHaveAccessibleName('Change workspace · All')
 
   await page.goto('/settings?syncProvider=dropbox#settings-sync')
   const workspaces = page.getByRole('region', { name: 'Workspaces', exact: true })
