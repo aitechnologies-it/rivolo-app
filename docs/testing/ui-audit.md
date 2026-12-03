@@ -85,3 +85,9 @@ The browser journey exposed the quoted source remaining below the viewport in bo
 ### Current-dev validation
 
 After merging `origin/dev` at `3e1fd28`, all six J5/J6 engine cases passed with two workers in 21.0 seconds. The five focused navigation/search/scroll files passed all 41 cases. The production build, changed-file ESLint and whitespace checks passed. Browser mutation controls ran against built production code, each in isolation, with source restoration and a final rebuild before the green baseline.
+
+### Highlight input mode removal
+
+The advanced-mode test in `src/components/settings/AppearanceSection.test.tsx` expected the mobile input highlight switch to be visible. The feature originated in `df423c1`. Settings wired the switch to `useSettingsStore`, and `AppShell` exposed the value on the tray for the focus border rules in `src/index.css`.
+
+The Appearance test now guards against the switch returning and still exercises the neighboring background and animation controls. The removal also drops the tray's highlight attributes and the settings key's reads and writes. Existing saved values are inert. The affected UI checks are `npm test -- src/components/settings/AppearanceSection.test.tsx src/components/AppShell.test.tsx src/components/AppShell.escape.test.tsx` and `npm run test:e2e:built -- tests/e2e/local-journeys.spec.ts -g 'J4|J7'`, which cover Appearance and mobile composer navigation.

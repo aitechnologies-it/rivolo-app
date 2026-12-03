@@ -24,7 +24,6 @@ type AppearanceSectionProps = {
   themePreference: ThemePreference
   appIdentity: AppIdentity
   wallpaper: 'none' | 'thoughts-light' | 'thoughts-high'
-  highlightInputMode: boolean
   autocorrection: boolean
   animations: boolean
   fontPreset: FontPreset | 'custom'
@@ -34,7 +33,6 @@ type AppearanceSectionProps = {
   onThemePreferenceChange: (value: ThemePreference) => void
   onAppIdentityChange: (value: AppIdentity) => void
   onWallpaperChange: (value: 'none' | 'thoughts-light' | 'thoughts-high') => void
-  onHighlightInputModeChange: (enabled: boolean) => void
   onAutocorrectionChange: (enabled: boolean) => void
   onAnimationsChange: (enabled: boolean) => void
   onFontPresetChange: (preset: FontPreset) => void
@@ -50,7 +48,6 @@ export default function AppearanceSection({
   themePreference,
   appIdentity,
   wallpaper,
-  highlightInputMode,
   autocorrection,
   animations,
   fontPreset,
@@ -59,7 +56,6 @@ export default function AppearanceSection({
   onThemePreferenceChange,
   onAppIdentityChange,
   onWallpaperChange,
-  onHighlightInputModeChange,
   onAutocorrectionChange,
   onAnimationsChange,
   onFontPresetChange,
@@ -141,7 +137,6 @@ export default function AppearanceSection({
     <section aria-labelledby={headingId} className="space-y-4">
       {/* The tab already names the page; the heading stays for assistive tech. */}
       <h2 id={headingId} className="sr-only">Appearance</h2>
-      <p className="mx-4 text-center text-sm text-slate-500 sm:mx-0">These settings apply to this device.</p>
 
       {/* The installed icon and name. In the AIT build the in-app branding
           follows the open workspace, so this is only a device choice. */}
@@ -272,16 +267,7 @@ export default function AppearanceSection({
             label="Autocorrection"
             onChange={onAutocorrectionChange}
           />
-          {advanced && (
-            <>
-              <SettingsToggle
-                checked={highlightInputMode}
-                label="Highlight input mode (mobile only)"
-                onChange={onHighlightInputModeChange}
-              />
-              <SettingsToggle checked={animations} label="Animations" onChange={onAnimationsChange} />
-            </>
-          )}
+          {advanced && <SettingsToggle checked={animations} label="Animations" onChange={onAnimationsChange} />}
         </div>
       </div>
     </section>

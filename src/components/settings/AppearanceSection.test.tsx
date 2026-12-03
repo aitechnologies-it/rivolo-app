@@ -11,7 +11,6 @@ const renderSection = (overrides: Overrides = {}) => {
     appIdentity: 'rivolo',
     onAppIdentityChange: vi.fn(),
     wallpaper: 'thoughts-light',
-    highlightInputMode: false,
     autocorrection: true,
     animations: true,
     fontPreset: 'monospace',
@@ -19,7 +18,6 @@ const renderSection = (overrides: Overrides = {}) => {
     bodyFontChoice: 'iawriter',
     onThemePreferenceChange: vi.fn(),
     onWallpaperChange: vi.fn(),
-    onHighlightInputModeChange: vi.fn(),
     onAutocorrectionChange: vi.fn(),
     onAnimationsChange: vi.fn(),
     onFontPresetChange: vi.fn(),
@@ -67,7 +65,6 @@ describe('AppearanceSection', () => {
     expect(screen.getByRole('button', { name: 'Proportional' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('switch', { name: 'Autocorrection' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'No background' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('switch', { name: 'Highlight input mode (mobile only)' })).not.toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: 'Animations' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Bree Serif' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Inconsolata' })).not.toBeInTheDocument()
@@ -90,7 +87,7 @@ describe('AppearanceSection', () => {
       'aria-pressed',
       'true',
     )
-    expect(screen.getByRole('switch', { name: 'Highlight input mode (mobile only)' })).toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: /highlight input mode/i })).not.toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Rivolo Light' }))
     expect(onWallpaperChange).toHaveBeenCalledExactlyOnceWith('thoughts-light')

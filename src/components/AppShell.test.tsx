@@ -18,7 +18,6 @@ const stores = vi.hoisted(() => ({
     desktopAuthors: true,
     updateDesktopAuthors: vi.fn().mockResolvedValue(undefined),
     wallpaper: 'thoughts-light',
-    highlightInputMode: false,
   },
   days: {
     loaded: true,

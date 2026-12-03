@@ -1042,7 +1042,6 @@ function LlmSettings() {
 function AppearanceSettings() {
   const updateThemePreference = useSettingsStore((state) => state.updateThemePreference)
   const updateWallpaper = useSettingsStore((state) => state.updateWallpaper)
-  const updateHighlightInputMode = useSettingsStore((state) => state.updateHighlightInputMode)
   const updateAutocorrection = useSettingsStore((state) => state.updateAutocorrection)
   const updateAnimations = useSettingsStore((state) => state.updateAnimations)
   const updateFontPreset = useSettingsStore((state) => state.updateFontPreset)
@@ -1052,7 +1051,6 @@ function AppearanceSettings() {
   const appIdentity = useSettingsStore((state) => state.appIdentity)
   const updateAppIdentity = useSettingsStore((state) => state.updateAppIdentity)
   const wallpaper = useSettingsStore((state) => state.wallpaper)
-  const highlightInputMode = useSettingsStore((state) => state.highlightInputMode)
   const autocorrection = useSettingsStore((state) => state.autocorrection)
   const animations = useSettingsStore((state) => state.animations)
   const fontPreference = useSettingsStore((state) => state.fontPreference)
@@ -1070,7 +1068,6 @@ function AppearanceSettings() {
         appIdentity={appIdentity}
         onAppIdentityChange={updateAppIdentity}
         wallpaper={wallpaper}
-        highlightInputMode={highlightInputMode}
         autocorrection={autocorrection}
         animations={animations}
         fontPreset={fontPreset}
@@ -1081,9 +1078,6 @@ function AppearanceSettings() {
         }}
         onWallpaperChange={(value) => {
           void updateWallpaper(value)
-        }}
-        onHighlightInputModeChange={(enabled) => {
-          void updateHighlightInputMode(enabled)
         }}
         onAutocorrectionChange={(enabled) => {
           void updateAutocorrection(enabled)

@@ -63,7 +63,6 @@ type SettingsState = {
   themePreference: ThemePreference
   appIdentity: AppIdentity
   wallpaper: Wallpaper
-  highlightInputMode: boolean
   autocorrection: boolean
   mobileAuthors: boolean
   desktopAuthors: boolean
@@ -86,7 +85,6 @@ type SettingsState = {
   updateThemePreference: (themePreference: ThemePreference) => Promise<void>
   updateAppIdentity: (identity: AppIdentity) => void
   updateWallpaper: (wallpaper: Wallpaper) => Promise<void>
-  updateHighlightInputMode: (enabled: boolean) => Promise<void>
   updateAnimations: (enabled: boolean) => Promise<void>
   updateAutocorrection: (enabled: boolean) => Promise<void>
   updateMobileAuthors: (enabled: boolean) => Promise<void>
@@ -231,7 +229,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   themePreference: getLocalThemePreference() ?? 'system',
   appIdentity: getInitialAppIdentity(),
   wallpaper: 'thoughts-light',
-  highlightInputMode: false,
   autocorrection: true,
   mobileAuthors: false,
   desktopAuthors: true,
@@ -265,7 +262,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         storedSettingsView,
         storedTheme,
         storedWallpaper,
-        storedHighlightInputMode,
         storedAutocorrection,
         storedMobileAuthors,
         storedDesktopAuthors,
@@ -290,7 +286,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         getSetting('settings.view'),
         getSetting('appearance.theme'),
         getSetting('appearance.wallpaper'),
-        getSetting('appearance.highlightInputMode'),
         getSetting('appearance.autocorrection'),
         getSetting('appearance.mobileAuthors'),
         getSetting('appearance.desktopAuthors'),
@@ -336,7 +331,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
               storedWallpaper === 'thoughts-high'
             ? storedWallpaper
             : defaultWallpaper
-      const highlightInputMode = storedHighlightInputMode === 'true'
       const autocorrection = storedAutocorrection !== 'false'
       const mobileAuthors = storedMobileAuthors === 'true'
       const desktopAuthors = storedDesktopAuthors !== 'false'
@@ -389,9 +383,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       }
       if (storedTheme !== themePreference) migrations.push(['appearance.theme', themePreference])
       if (storedWallpaper !== wallpaper) migrations.push(['appearance.wallpaper', wallpaper])
-      if (storedHighlightInputMode !== 'true' && storedHighlightInputMode !== 'false') {
-        migrations.push(['appearance.highlightInputMode', highlightInputMode ? 'true' : 'false'])
-      }
       if (storedAutocorrection !== 'true' && storedAutocorrection !== 'false') {
         migrations.push(['appearance.autocorrection', autocorrection ? 'true' : 'false'])
       }
@@ -419,7 +410,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         settingsView,
         themePreference,
         wallpaper,
-        highlightInputMode,
         autocorrection,
         mobileAuthors,
         desktopAuthors,
@@ -570,13 +560,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     return serializeSettingsOperation(async () => {
       await setSetting('appearance.wallpaper', wallpaper)
       set({ wallpaper })
-    })
-  },
-
-  updateHighlightInputMode: async (enabled) => {
-    return serializeSettingsOperation(async () => {
-      await setSetting('appearance.highlightInputMode', enabled ? 'true' : 'false')
-      set({ highlightInputMode: enabled })
     })
   },
 

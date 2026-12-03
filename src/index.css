@@ -2189,18 +2189,6 @@ html[data-theme='dark'] .mobile-menu-scrim {
   border-color: var(--theme-border);
 }
 
-#bottom-tray.bottom-tray-shell[data-highlight-input='true'][data-mode='timeline']:focus-within {
-  border-color: #73cb01;
-}
-
-#bottom-tray.bottom-tray-shell[data-highlight-input='true'][data-mode='chat']:focus-within {
-  border-color: #22b3ff;
-}
-
-#bottom-tray.bottom-tray-shell[data-highlight-input='true'][data-mode='search']:focus-within {
-  border-color: #e1b737;
-}
-
 .scroll-anchor {
   scroll-margin-top: 80px;
 }

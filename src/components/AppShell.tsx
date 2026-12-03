@@ -63,7 +63,6 @@ export default function AppShell() {
   const desktopAuthors = useSettingsStore((state) => state.desktopAuthors)
   const updateDesktopAuthors = useSettingsStore((state) => state.updateDesktopAuthors)
   const wallpaper = useSettingsStore((state) => state.wallpaper)
-  const highlightInputMode = useSettingsStore((state) => state.highlightInputMode)
   const loadSyncState = useSyncStore((state) => state.loadState)
   const syncStatus = useSyncStore((state) => state.status)
   const syncing = useSyncStore((state) => state.syncing)
@@ -256,8 +255,6 @@ export default function AppShell() {
     <div className={`relative flex-1 w-full ${showLauncherButtons ? 'hidden' : ''}`}>
       <div
         id="bottom-tray"
-        data-mode={mode}
-        data-highlight-input={highlightInputMode}
         className="bottom-tray-shell hero-ui-fade-down flex-1 rounded-[2.5rem] border border-[var(--theme-border)] bg-[var(--theme-surface)] p-2 shadow-[0_6px_18px_rgb(var(--theme-shadow-color)/0.16)] transition duration-300 sm:p-3"
       />
     </div>
