@@ -21,6 +21,24 @@ import { lazy } from './lazy'
 import { fixedWorkspacesEnabled } from './deploymentPolicy'
 import { LEGACY_WORKSPACE_ID } from './workspaceIds'
 import { assertWorkspaceSyncGate } from './workspaceSyncGate'
+import { assertCurrentSyncSnapshots } from './tabSyncCoordinator'
+
+// OneDrive targets are stored separately per notebook. Serialize verification
+// and publication across both workspaces, including preparations in other tabs.
+let folderBindingQueue: Promise<void> = Promise.resolve()
+
+const runFolderBinding = async <T>(operation: () => Promise<T>): Promise<T> => {
+  const run = () => {
+    assertCurrentSyncSnapshots()
+    return operation()
+  }
+  if (typeof navigator !== 'undefined' && navigator.locks) {
+    return await navigator.locks.request('rivolo:onedrive-folder-binding', run)
+  }
+  const queued = folderBindingQueue.then(run)
+  folderBindingQueue = queued.then(() => undefined, () => undefined)
+  return queued
+}
 
 const REGISTRY = '/api/onedrive/migration'
 type Registration = { destination?: string; status?: 'running' | 'complete'; generation?: number; lease?: string; expires?: number }
@@ -79,6 +97,7 @@ export const createOneDriveMigration = (deps: OneDriveMigrationDeps) => {
     return ancestors
   }
   // Only a build with two workspaces compares folders.
+  const bindFolder = assertFolderAvailable ? runFolderBinding : <T>(operation: () => Promise<T>) => operation()
   const ancestorsFor = (item: DriveItem) => assertFolderAvailable ? folderAncestors(item) : Promise.resolve([])
   const registryRequest = async (source: string, action: 'lookup' | 'claim' | 'complete' | 'renew', destination?: string, generation?: number, lease?: string) => {
     const response = await authorizedOneDriveFetch(REGISTRY, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XmlHttpRequest' },
@@ -169,7 +188,8 @@ export const createOneDriveMigration = (deps: OneDriveMigrationDeps) => {
     throw new Error('OneDrive migration found different notes without a shared baseline. Both copies are backed up. Choose the cloud version or keep this device’s notes in OneDrive settings.')
   }
 
-  const migrateOneDriveFile = async (state: OneDriveState, sourceItem: DriveItem, choice?: 'local' | 'cloud', selectedFolder?: DriveItem) => {
+  const migrateOneDriveFile = (state: OneDriveState, sourceItem: DriveItem, choice?: 'local' | 'cloud', selectedFolder?: DriveItem) => bindFolder(async () => {
+    await assertContext(state)
     const source = itemAddress(sourceItem)
     const baselineKey = `${journalKey(state.accountId, source)}:baseline`
     if (state.mergeBaseContent) {
@@ -323,7 +343,7 @@ export const createOneDriveMigration = (deps: OneDriveMigrationDeps) => {
     await markSyncLocalDirty(undefined, { excludeProvider: 'onedrive' })
     await persistDailyCheckpoint()
     return target
-  }
+  })
 
   let preparing: Promise<NotebookTarget> | null = null
   const prepareOneDriveNotebook = (choice?: 'local' | 'cloud') => {
@@ -346,9 +366,12 @@ export const createOneDriveMigration = (deps: OneDriveMigrationDeps) => {
           const item = await getItem(state.folderId, true)
           if (item) {
             const ancestors = await folderAncestors(item)
-            await assertFolderAvailable(state.folderId, ancestors)
-            await assertContext(state)
-            await updateOneDriveState({ folderAncestors: ancestors })
+            const folder = state.folderId
+            await bindFolder(async () => {
+              await assertFolderAvailable(folder, ancestors)
+              await assertContext(state)
+              await updateOneDriveState({ folderAncestors: ancestors })
+            })
           }
         }
         return { provider: 'onedrive', folder: state.folderId, account: state.accountId, generation: state.targetGeneration }
@@ -377,9 +400,11 @@ export const createOneDriveMigration = (deps: OneDriveMigrationDeps) => {
         }
         const folder = itemAddress(item)
         const ancestors = await ancestorsFor(item)
-        await assertFolderAvailable?.(folder, ancestors)
-        await assertContext(state)
-        await updateOneDriveState({ folderId: folder, folderAncestors: ancestors, migrationStatus: 'complete', migrationMessage: null, lastRemoteRev: null })
+        await bindFolder(async () => {
+          await assertFolderAvailable?.(folder, ancestors)
+          await assertContext(state)
+          await updateOneDriveState({ folderId: folder, folderAncestors: ancestors, migrationStatus: 'complete', migrationMessage: null, lastRemoteRev: null })
+        })
         return { provider: 'onedrive', folder, account: state.accountId, generation: state.targetGeneration }
       } catch (error) {
         await assertContext(state)

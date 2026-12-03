@@ -336,6 +336,11 @@ type NotebookIdentity = NotebookCandidate & { path: string | null; alsoPaths?: s
 const normalizePath = (path: string | null | undefined) =>
   path ? path.trim().replace(/\/+$/, '').toLowerCase() || '/' : null
 
+const oneDriveNotebookPath = (target: string | null) => {
+  const value = target?.trim()
+  return value?.startsWith('https://') ? value : normalizePath(value)
+}
+
 const readNotebookIdentity = async (workspaceId: string, provider: SyncProviderId): Promise<NotebookIdentity> => {
   const providers = getWorkspaceProviders(workspaceId)
   if (provider === 'onedrive') {
@@ -343,7 +348,7 @@ const readNotebookIdentity = async (workspaceId: string, provider: SyncProviderI
     return {
       ids: [state.folderId].filter((id): id is string => Boolean(id)),
       ancestors: state.folderId ? state.folderAncestors ?? [] : [],
-      path: normalizePath(state.filePath),
+      path: oneDriveNotebookPath(state.filePath),
       account: state.accountId,
       connected: state.connected,
     }
@@ -387,7 +392,9 @@ const pathsOverlap = (left: string, right: string, sameAccount: boolean) => {
 const overlaps = (left: NotebookIdentity, right: NotebookIdentity) => {
   if (left.ids.some((id) => right.ids.includes(id) || right.ancestors.includes(id))) return true
   if (right.ids.some((id) => left.ancestors.includes(id))) return true
-  // Paths in two different accounts never meet.
+  // An identical sharing URL names the same folder even on different accounts.
+  if (left.path?.startsWith('https://') && left.path === right.path) return true
+  // Drive-relative paths in two different accounts can name different folders.
   if (left.account && right.account && left.account !== right.account) return false
   const sameAccount = left.account === right.account
   const leftPaths = [left.path, ...left.alsoPaths ?? []].filter((path): path is string => Boolean(path))
@@ -423,7 +430,7 @@ export const findNotebookTargetConflict = async (provider: SyncProviderId, targe
     ? { ids: [], ancestors: [], path: googleNotebookPath(target), account, connected: true }
     : provider === 'dropbox'
       ? { ...dropboxNotebookPaths(target), ids: [], ancestors: [], account, connected: true }
-      : { ids: target.startsWith('/drives/') ? [target] : [], ancestors: [], path: normalizePath(target), account, connected: true }
+      : { ids: target.startsWith('/drives/') ? [target] : [], ancestors: [], path: oneDriveNotebookPath(target), account, connected: true }
   for (const otherId of await otherWorkspaceIds(workspaceId)) {
     if ((await getWorkspaceProviders(otherId).sync.getActiveProviderId()) !== provider) continue
     if (overlaps(candidate, await readNotebookIdentity(otherId, provider))) return conflictMessage(workspaceId, provider)

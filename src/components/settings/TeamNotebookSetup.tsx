@@ -26,6 +26,23 @@ export default function TeamNotebookSetup({ workspaceId: teamId, notebook, onlin
   const formId = useId()
   const customFolder = Boolean(folder) && folder !== defaultFolder
 
+  const validateFolder = async (value: string) => {
+    const target = validateOneDriveTarget(value)
+    const conflict = await findNotebookTargetConflict('onedrive', target, teamId)
+    if (conflict) throw new Error(conflict)
+    return target
+  }
+
+  const applyFolder = async () => {
+    setStatus(null)
+    try {
+      setFolder(await validateFolder(draft))
+      setEditing(false)
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Enter a OneDrive folder link or path.')
+    }
+  }
+
   const connect = async () => {
     setStatus(null)
     if (!online) {
@@ -43,13 +60,11 @@ export default function TeamNotebookSetup({ workspaceId: teamId, notebook, onlin
     const { oneDriveState, oneDriveAuth } = getWorkspaceProviders(teamId)
     try {
       // A folder typed but not yet applied is the one meant.
-      const target = validateOneDriveTarget(editing ? draft : folder)
+      const target = await validateFolder(editing ? draft : folder)
       if (editing) {
         setFolder(target)
         setEditing(false)
       }
-      const conflict = await findNotebookTargetConflict('onedrive', target, teamId)
-      if (conflict) throw new Error(conflict)
       await oneDriveState.updateOneDriveFilePath(target)
       // Microsoft sign-in redirects back and completes into Team's own credential.
       await oneDriveAuth.startOneDriveAuth()
@@ -89,13 +104,7 @@ export default function TeamNotebookSetup({ workspaceId: teamId, notebook, onlin
                 className="space-y-2"
                 onSubmit={(event) => {
                   event.preventDefault()
-                  setStatus(null)
-                  try {
-                    setFolder(validateOneDriveTarget(draft))
-                    setEditing(false)
-                  } catch (error) {
-                    setStatus(error instanceof Error ? error.message : 'Enter a OneDrive folder link or path.')
-                  }
+                  void applyFolder()
                 }}
               >
                 <label className="block text-sm text-slate-600">

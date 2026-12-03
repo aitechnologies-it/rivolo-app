@@ -79,6 +79,20 @@ describe('tab sync coordinator', () => {
     expect(localStorage.getItem(PRIMARY_LEASE_KEY)).toBeNull()
   })
 
+  it('spots a stale workspace before delivery of the storage event', async () => {
+    const tabA = await loadTab('tab-a')
+    const tabB = await loadTab('tab-b')
+    const owner = tabA.createDatabaseRevisionScope('team')
+    owner.broadcastDatabasePersisted()
+    const reader = tabB.createDatabaseRevisionScope('team')
+    reader.beginDatabaseSnapshotLoad()
+    expect(() => tabB.assertCurrentSyncSnapshots()).not.toThrow()
+
+    owner.broadcastDatabasePersisted()
+    expect(tabB.getTabSyncSnapshot().databaseStale).toBe(false)
+    expect(() => tabB.assertCurrentSyncSnapshots()).toThrow(tabB.DATABASE_STALE_RELOAD_MESSAGE)
+  })
+
   it('marks a loaded snapshot stale when another tab persists', async () => {
     const tabA = await loadTab('tab-a')
     tabA.beginDatabaseSnapshotLoad()

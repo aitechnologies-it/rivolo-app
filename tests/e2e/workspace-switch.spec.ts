@@ -117,6 +117,42 @@ const connectWorkspaces = async (page: Page, { waitForPersonalSync = false } = {
   await expect(page.getByRole('button', { name: 'Change workspace · Team' })).toBeVisible()
 }
 
+test('Team rejects the exact Personal sharing link before Microsoft sign-in', async ({ page }) => {
+  const personalLink = 'https://1drv.ms/f/fixture-personal'
+  await routeOneDrive(page, [], { sockets: new Map(), edits: new Map(), hold: null })
+  await page.context().route('https://graph.microsoft.com/v1.0/shares/**', (route) =>
+    route.fulfill({ json: { id: 'personal-folder', name: 'Rivolo', folder: {},
+      parentReference: { driveId: 'fixture-drive', id: 'root' } } }))
+  const signIns: string[] = []
+  page.on('request', (request) => {
+    if (request.url().startsWith('https://login.microsoftonline.com/common/oauth2/v2.0/authorize?')) {
+      signIns.push(request.url())
+    }
+  })
+
+  await page.goto('/settings')
+  test.skip(!(await hasWorkspaces(page)), 'Single-notebook build')
+  await openWorkspaceSettings(page, 'Personal')
+  await openSyncProvider(page, 'OneDrive')
+  await page.getByLabel('Shared folder link or OneDrive folder path').fill(personalLink)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await page.getByRole('button', { name: 'Connect OneDrive', exact: true }).click()
+  await expect(page).toHaveURL(/\/settings\?workspace=personal#settings-sync$/)
+  await expect(page.getByText(/^Last sync: (?!Never$).+/)).toBeVisible()
+
+  await openWorkspaceSettings(page, 'Team')
+  const folder = page.getByLabel('OneDrive folder link or path')
+  await folder.fill(personalLink)
+  await folder.press('Enter')
+  const conflict = page.getByRole('alert').filter({ hasText: 'Personal already syncs with this OneDrive folder' })
+  await expect(conflict).toBeVisible()
+  await expect(folder).toHaveValue(personalLink)
+  await page.getByRole('button', { name: 'Connect Team OneDrive' }).click()
+  await expect(conflict).toBeVisible()
+  await expect(page).toHaveURL(/\/settings\?workspace=team$/)
+  expect(signIns).toHaveLength(1)
+})
+
 test('switching between two connected OneDrive workspaces', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium-desktop', 'Measured on the desktop chooser')
   test.setTimeout(60_000)

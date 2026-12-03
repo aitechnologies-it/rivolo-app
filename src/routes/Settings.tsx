@@ -546,6 +546,15 @@ function LoadedNotebookSettings({
   }
 
   const handleConnectWithAgentSafety = async () => {
+    if (selectedSyncProvider === 'onedrive') {
+      try {
+        const conflict = await findNotebookTargetConflict('onedrive', oneDrive.filePath, settingsWorkspaceId)
+        if (conflict) throw new Error(conflict)
+      } catch (error) {
+        setSyncStatus(error instanceof Error ? error.message : 'Could not verify the OneDrive folder.')
+        return
+      }
+    }
     if (
       activeProvider !== 'onedrive' &&
       !agentAccessBoundToSelectedProvider &&

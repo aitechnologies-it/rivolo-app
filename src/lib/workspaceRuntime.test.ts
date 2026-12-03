@@ -391,3 +391,66 @@ it('refuses two notebooks on the same or nested target of one account', async ()
   await team.sync.setActiveProviderId('onedrive')
   await expect(assertWorkspaceCanSync(teamId)).rejects.toThrow('Choose a separate folder for each workspace')
 })
+
+it('rejects the same OneDrive sharing link before sign-in, even on different accounts', async () => {
+  const { useWorkspaceStore, getWorkspaceProviders, findNotebookTargetConflict } = await loadRuntime()
+  await useWorkspaceStore.getState().initialize()
+  const { activeId: personalId, registry } = useWorkspaceStore.getState()
+  const teamId = registry!.secondaryId
+  const personal = getWorkspaceProviders(personalId)
+  const team = getWorkspaceProviders(teamId)
+  const link = 'https://1drv.ms/f/s!CaseSensitive'
+  await personal.oneDriveState.updateOneDriveFilePath(link)
+  await personal.oneDriveState.updateOneDriveState({ connected: true, accountId: 'alice' })
+  await personal.sync.setActiveProviderId('onedrive')
+  await team.oneDriveState.updateOneDriveState({ accountId: 'bob' })
+
+  await expect(findNotebookTargetConflict('onedrive', ` ${link} `, teamId)).resolves.toContain('Personal already syncs')
+  await expect(findNotebookTargetConflict('onedrive', link.toLowerCase(), teamId)).resolves.toBeNull()
+})
+
+it('allows just one concurrent OneDrive sync to bind a folder reached by two sharing links', async () => {
+  const { useWorkspaceStore, getWorkspaceProviders } = await loadRuntime()
+  await useWorkspaceStore.getState().initialize()
+  const { activeId: personalId, registry } = useWorkspaceStore.getState()
+  const notebooks = [personalId, registry!.secondaryId].map(getWorkspaceProviders)
+  for (const [index, notebook] of notebooks.entries()) {
+    await notebook.oneDriveState.updateOneDriveFilePath(`https://1drv.ms/f/share-${index}`)
+    await notebook.oneDriveState.updateOneDriveState({ connected: true, accountId: 'alice' })
+    await notebook.sync.setActiveProviderId('onedrive')
+  }
+
+  let bothResolving!: () => void
+  const resolving = new Promise<void>((resolve) => { bothResolving = resolve })
+  const shareRequests = new Set<string>()
+  let inventoryRequests = 0
+  vi.stubGlobal('fetch', async (input: string) => {
+    if (input === '/api/onedrive/token') return Response.json({ accessToken: 'fixture', expiresAt: Date.now() + 600_000 })
+    const { pathname } = new URL(input)
+    if (pathname === '/v1.0/me') return Response.json({ id: 'alice' })
+    if (pathname.startsWith('/v1.0/shares/')) {
+      shareRequests.add(pathname)
+      if (shareRequests.size === 2) bothResolving()
+      await resolving
+      return Response.json({ id: 'shared', name: 'Shared', folder: {}, parentReference: { driveId: 'drive' } })
+    }
+    if (pathname === '/v1.0/drives/drive/items/shared/children') {
+      inventoryRequests++
+      return Response.json({ value: [] })
+    }
+    if (pathname === '/v1.0/drives/drive/items/shared') {
+      return Response.json({ id: 'shared', name: 'Shared', folder: {}, parentReference: { driveId: 'drive' } })
+    }
+    throw new Error(`Unexpected fixture request: ${pathname}`)
+  })
+
+  const results = await Promise.allSettled(notebooks.map((notebook) => notebook.oneDrive.pullFromOneDrive()))
+  expect(shareRequests.size).toBe(2)
+  expect(results.filter((result) => result.status === 'fulfilled'), JSON.stringify(results.map((result) => result.status === 'rejected' ? String(result.reason) : result.status))).toHaveLength(1)
+  expect(results.find((result) => result.status === 'rejected')).toMatchObject({
+    reason: { message: expect.stringContaining('already syncs with this OneDrive folder') },
+  })
+  const states = await Promise.all(notebooks.map((notebook) => notebook.oneDriveState.getOneDriveState()))
+  expect(states.map((state) => state.folderId).filter(Boolean)).toEqual(['/drives/drive/items/shared'])
+  expect(inventoryRequests).toBe(1)
+})
