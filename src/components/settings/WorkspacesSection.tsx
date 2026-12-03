@@ -133,7 +133,6 @@ export default function WorkspacesSection({ role, refreshKey, children }: Worksp
   const personalColor = useWorkspaceStore((state) => state.registry?.personalColor ?? 'green')
   const updatePersonalColor = useWorkspaceStore((state) => state.updatePersonalColor)
   const statuses = useRowStatuses(refreshKey)
-  const timelineView = useWorkspaceStore((state) => state.view)
   const [colorError, setColorError] = useState(false)
 
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -199,20 +198,11 @@ export default function WorkspacesSection({ role, refreshKey, children }: Worksp
                     </span>
                   )}
                   <span className={`flex min-w-0 flex-1 flex-col items-start justify-center gap-y-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-3 ${item === 'team' ? 'pl-2' : ''}`}>
-                  <span>
-                    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className="text-base font-semibold text-slate-700 [@media(hover:hover)]:group-hover:underline">{titleFor(item)}</span>
-                      {/* Which notebook the Timeline shows, so editing the
-                          other one here never reads as having switched. */}
-                      {timelineView === item && (
-                        <span className="rounded-full border border-[var(--theme-border-strong)] px-2 py-px text-xs font-semibold text-slate-600">
-                          Current timeline
-                        </span>
-                      )}
+                    <span>
+                      <span className="block text-base font-semibold text-slate-700 [@media(hover:hover)]:group-hover:underline">{titleFor(item)}</span>
+                      <span className="block text-sm text-slate-600">{descriptionFor(item)}</span>
                     </span>
-                    <span className="block text-sm text-slate-600">{descriptionFor(item)}</span>
-                  </span>
-                  <WorkspaceStatus status={statuses[item]} />
+                    <WorkspaceStatus status={statuses[item]} />
                   </span>
                 </Link>
               </div>

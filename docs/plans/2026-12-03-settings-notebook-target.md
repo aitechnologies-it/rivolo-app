@@ -1,10 +1,10 @@
 # Settings edits the selected notebook
 
-Status **in review**. Grounded in `origin/dev` at `adb28fb` (includes #75) on 3 December 2026.
+Status **merged to `dev` in #77**. Grounded in `origin/dev` at `adb28fb` (includes #75) on 3 December 2026.
 
 ## Outcome
 
-Choosing Personal or Team in Settings → Workspaces opens that notebook's Cloud sync and Data controls, editable, even when the Timeline shows the other notebook or All. The Timeline dropdown stays the only place that changes the Timeline. The **Switch to …** call to action goes away; the **Current timeline** pill stays as an indicator.
+Choosing Personal or Team in Settings → Workspaces opens that notebook's Cloud sync and Data controls, editable, even when the Timeline shows the other notebook or All. The Timeline dropdown stays the only place that changes the Timeline. Settings highlights the row for the notebook being edited. The Timeline dropdown shows which notebook is open.
 
 ## Scope
 
