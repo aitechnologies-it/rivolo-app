@@ -9,7 +9,6 @@ import {
   useWorkspaceStore,
 } from '../../lib/workspaceRuntime'
 import {
-  catchUpInactiveWorkspaces,
   pullFromSyncAndRefresh,
   pullHiddenWorkspace,
   pushToSyncAndRefresh,
@@ -17,7 +16,7 @@ import {
   recordSyncAttention,
   clearSyncIssue,
 } from '../../store/syncActions'
-import { followWorkspace, isWorkspaceCurrent, markNotCurrent, noteFullCheck, releaseForeground, stopFollowing } from '../../store/workspaceRelays'
+import { followWorkspace, isWorkspaceCurrent, markNotCurrent, noteFullCheck, releaseForeground, resyncInactiveNotebooks, stopFollowing } from '../../store/workspaceRelays'
 import { workspaceIdForRole } from '../../lib/workspaceRegistry'
 import { fixedWorkspacesEnabled } from '../../lib/deploymentPolicy'
 
@@ -282,7 +281,7 @@ export const useAutoSync = (status: AutoSyncStatus, provider: SyncProviderId | n
   useEffect(() => {
     const handleOnline = () => {
       console.info('[Sync] auto-sync:event', { reason: 'reconnect' })
-      void maybeAutoSync('reconnect').then(() => catchUpInactiveWorkspaces())
+      void maybeAutoSync('reconnect').then(resyncInactiveNotebooks)
     }
     const handleBackground = () => {
       if (backgroundedAt.current === null) {
@@ -302,7 +301,7 @@ export const useAutoSync = (status: AutoSyncStatus, provider: SyncProviderId | n
       }
 
       console.info('[Sync] auto-sync:event', { reason: 'foreground' })
-      void maybeAutoSync('foreground').then(() => catchUpInactiveWorkspaces())
+      void maybeAutoSync('foreground').then(resyncInactiveNotebooks)
     }
     const handleVisibility = () => {
       if (document.visibilityState !== 'visible') {

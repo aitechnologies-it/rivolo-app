@@ -7,9 +7,7 @@ import {
   assertWorkspaceCanSync,
   isActiveWorkspace,
   registerWorkspaceLeaveHook,
-  useWorkspaceStore,
 } from '../lib/workspaceRuntime'
-import { workspaceIdForRole } from '../lib/workspaceRegistry'
 import { useDaysStore } from './useDaysStore'
 import { useSyncStore } from './useSyncStore'
 
@@ -48,10 +46,10 @@ const AUTO_PUSH_DELAY_MS = 7_000
 
 let syncQueueTail: Promise<void> = Promise.resolve()
 
-const enqueueSyncOperation = async <T>(operation: SyncQueueOperation, runner: () => Promise<T>, options: { quiet?: boolean } = {}) => {
+const enqueueSyncOperation = async <T>(operation: SyncQueueOperation | null, runner: () => Promise<T>, options: { quiet?: boolean } = {}) => {
   const run = async () => {
     // A notebook that is not shown syncs without the visible indicator.
-    if (options.quiet) return runner()
+    if (options.quiet || operation === null) return runner()
     useSyncStore.getState().setSyncing(true, operation)
     try {
       return await runner()
@@ -72,6 +70,12 @@ const requirePrimarySyncTab = () => {
   const reason = claimPrimaryTabForSync()
   if (reason) throw new Error(reason)
 }
+
+// Retargeting must wait for pulls and pushes that already read the old binding.
+export const runSyncTargetChange = (change: () => Promise<unknown>) => enqueueSyncOperation(null, async () => {
+  requirePrimarySyncTab()
+  await change()
+})
 
 const canRunAutoSync = () => getTabSyncBlockReason() === null
 
@@ -372,13 +376,4 @@ export const catchUpWorkspace = async (id: string) => {
     console.warn('[Sync] inactive workspace catch-up failed', { workspaceId: id, error })
     return false
   }
-}
-
-export const catchUpInactiveWorkspaces = async () => {
-  const { registry, activeId } = useWorkspaceStore.getState()
-  if (!registry || !canRunAutoSync() || !navigator.onLine) return
-  const inactive = (['personal', 'team'] as const)
-    .map((role) => workspaceIdForRole(registry, role))
-    .filter((id) => id !== activeId)
-  for (const id of inactive) await catchUpWorkspace(id)
 }

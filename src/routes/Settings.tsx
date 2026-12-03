@@ -1,6 +1,6 @@
 import { moveAgentAccessToDailyNotebook, type AgentAccessWorkspaceRole } from '../lib/agentAccess'
-import { migrateActiveNotebookAndRefresh } from '../store/syncActions'
-import { resyncHiddenNotebook } from '../store/workspaceRelays'
+import { migrateActiveNotebookAndRefresh, runSyncTargetChange } from '../store/syncActions'
+import { followWorkspace, resyncHiddenNotebook } from '../store/workspaceRelays'
 import { useSyncPanelNavigation } from './settings/useSyncPanelNavigation'
 import { NOTEBOOK_PROGRESS_EVENTS, readNotebookSyncView, useNotebookSyncView, type NotebookSyncView } from './settings/useNotebookSyncView'
 import { updateOneDriveTarget, useOneDriveStore } from '../store/useOneDriveStore'
@@ -386,7 +386,7 @@ function LoadedNotebookSettings({
         if (conflict) throw new Error(conflict)
         if (!(await runWithAgentSafety(
           'change the sync target',
-          async () => { await updateOneDriveTarget(settingsWorkspaceId, nextTarget) },
+          () => runSyncTargetChange(() => updateOneDriveTarget(settingsWorkspaceId, nextTarget)),
           agentAccessBoundToSelectedProvider && nextTarget !== oneDrive.filePath,
         ))) return
         setOneDriveTargetDraft(null)
@@ -404,9 +404,7 @@ function LoadedNotebookSettings({
       if (
         !(await runWithAgentSafety(
           'change the sync target',
-          async () => {
-            await updateDropboxTarget(settingsWorkspaceId, nextPath)
-          },
+          () => runSyncTargetChange(() => updateDropboxTarget(settingsWorkspaceId, nextPath)),
           agentAccessBoundToSelectedProvider && selectedTargetDirty,
         ))
       ) {
@@ -427,9 +425,7 @@ function LoadedNotebookSettings({
       if (
         !(await runWithAgentSafety(
           'change the sync target',
-          async () => {
-            await updateGoogleDriveTarget(settingsWorkspaceId, nextFileName)
-          },
+          () => runSyncTargetChange(() => updateGoogleDriveTarget(settingsWorkspaceId, nextFileName)),
           agentAccessBoundToSelectedProvider && selectedTargetDirty,
         ))
       ) {
@@ -518,6 +514,7 @@ function LoadedNotebookSettings({
     } catch (error) {
       setSyncStatus(error instanceof Error ? error.message : 'Daily sync upgrade failed. Retry when online.')
     } finally {
+      if (!isActiveWorkspace(settingsWorkspaceId)) await followWorkspace(settingsWorkspaceId)
       await refresh()
     }
   }
@@ -649,7 +646,13 @@ function LoadedNotebookSettings({
             else if (selectedSyncProvider === 'dropbox') setDropboxPathDraft(value)
             else setGoogleDriveFileNameDraft(value)
           }}
-          onSaveTarget={handleSaveSyncTarget}
+          onSaveTarget={whileRunning(async () => {
+            try {
+              await handleSaveSyncTarget()
+            } catch (error) {
+              setSyncStatus(error instanceof Error ? error.message : 'Could not save the sync target.')
+            }
+          })}
           onPull={whileRunning(handlePull)}
           onForcePull={whileRunning(handleForcePull)}
           onPush={(force?: boolean) => whileRunning(() => handlePush(force))()}

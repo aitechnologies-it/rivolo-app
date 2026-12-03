@@ -44,6 +44,7 @@ import {
   pullFromSyncAndRefresh,
   pushToSyncAndRefresh,
   recordSyncAttention,
+  runSyncTargetChange,
   scheduleAutoPushToSync,
 } from './syncActions'
 import { registerPendingEditorSaves } from '../lib/pendingEditorSaves'
@@ -75,6 +76,23 @@ describe('sync action tab coordination', () => {
     )
     expect(sync.pullFromSync).not.toHaveBeenCalled()
     expect(coordinator.claimPrimaryTabForSync).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a settings target change behind an in-flight push', async () => {
+    let finishPush!: () => void
+    const upload = new Promise((resolve) => { finishPush = () => resolve({ status: 'pushed' }) })
+    sync.pushToSync.mockReturnValueOnce(upload)
+    const push = pushToSyncAndRefresh()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sync.pushToSync).toHaveBeenCalledOnce()
+    const saveTarget = vi.fn(async () => undefined)
+    const change = runSyncTargetChange(saveTarget)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(saveTarget).not.toHaveBeenCalled()
+
+    finishPush()
+    await Promise.all([push, change])
+    expect(saveTarget).toHaveBeenCalledOnce()
   })
 
   it('does not schedule auto-push in a secondary tab', () => {

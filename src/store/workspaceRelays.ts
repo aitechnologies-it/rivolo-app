@@ -2,7 +2,9 @@ import type { DailyEvent } from '../lib/dailySyncState'
 import type { NotebookTarget } from '../lib/oneDriveDailyState'
 import type { SyncProviderId } from '../lib/syncState'
 import { targetFromState } from '../lib/oneDriveDailyState'
-import { assertWorkspaceCanSync, getWorkspaceProviders, isActiveWorkspace } from '../lib/workspaceRuntime'
+import { assertWorkspaceCanSync, getWorkspaceProviders, isActiveWorkspace, useWorkspaceStore } from '../lib/workspaceRuntime'
+import { workspaceIdForRole } from '../lib/workspaceRegistry'
+import { getTabSyncBlockReason } from '../lib/tabSyncCoordinator'
 import { catchUpWorkspace, pullHiddenWorkspace } from './syncActions'
 
 // One live-update connection per connected workspace. A switch does not close
@@ -153,4 +155,13 @@ export const resyncHiddenNotebook = async (workspaceId: string) => {
   if (await catchUpWorkspace(workspaceId)) noteFullCheck(workspaceId)
   else markNotCurrent(workspaceId)
   if (!isActiveWorkspace(workspaceId)) await followWorkspace(workspaceId)
+}
+
+// A catch-up can resolve a new channel after an offline target change.
+export const resyncInactiveNotebooks = async () => {
+  const { registry } = useWorkspaceStore.getState()
+  if (!registry || !navigator.onLine || getTabSyncBlockReason()) return
+  for (const role of ['personal', 'team'] as const) {
+    await resyncHiddenNotebook(workspaceIdForRole(registry, role))
+  }
 }

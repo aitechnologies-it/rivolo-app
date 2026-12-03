@@ -7,7 +7,7 @@ import { registerPendingEditorSaves } from '../../lib/pendingEditorSaves'
 type DayEvent = { type: 'day-changed'; dayId: string; item: string; revision: string }
 const events = vi.hoisted(() => ({ startDailyOneDriveEvents: vi.fn<(target: unknown, onChanged: (event?: DayEvent) => void) => () => void>(() => vi.fn()) }))
 const provider = vi.hoisted(() => ({ getActiveProviderStatus: vi.fn() }))
-const actions = vi.hoisted(() => ({ blockedPushMessage: vi.fn(), pullFromSyncAndRefresh: vi.fn(), pushToSyncAndRefresh: vi.fn(), recordSyncAttention: vi.fn(), clearSyncIssue: vi.fn(), catchUpInactiveWorkspaces: vi.fn(async () => undefined) }))
+const actions = vi.hoisted(() => ({ blockedPushMessage: vi.fn(), pullFromSyncAndRefresh: vi.fn(), pushToSyncAndRefresh: vi.fn(), recordSyncAttention: vi.fn(), clearSyncIssue: vi.fn() }))
 vi.mock('../../lib/oneDriveState', () => ({ getOneDriveState: async () => ({ folderId: '/drives/owner/items/notebook', accountId: 'alice', targetGeneration: 1 }) }))
 vi.mock('../../lib/oneDriveDailyState', () => ({ targetFromState: () => ({ folder: '/drives/owner/items/notebook', account: 'alice', generation: 1 }) }))
 vi.mock('../../lib/oneDriveEvents', () => events)
@@ -20,8 +20,9 @@ vi.mock('../../lib/workspaceRuntime', async () => {
   const oneDriveState = await import('../../lib/oneDriveState')
   const oneDriveEvents = await import('../../lib/oneDriveEvents')
   const editor = await import('../../lib/pendingEditorSaves')
+  const state = { activeId: 'legacy', registry: null }
   return {
-    useWorkspaceStore: (selector: (state: { activeId: string }) => unknown) => selector({ activeId: 'legacy' }),
+    useWorkspaceStore: Object.assign((selector: (state: { activeId: string }) => unknown) => selector(state), { getState: () => state }),
     getWorkspaceProviders: () => ({ sync, oneDriveState, oneDriveEvents, dropbox: {}, googleDrive: {} }),
     getWorkspaceStorage: () => ({ editor }),
     isActiveWorkspace: () => true,

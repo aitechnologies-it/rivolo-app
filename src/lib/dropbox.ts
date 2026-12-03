@@ -294,7 +294,7 @@ export const createDropbox = (deps: DropboxProviderDeps) => {
       metadata &&
       metadata.rev === state.lastRemoteRev
     ) {
-      await finalizeDropboxPushState(metadata.rev, state.localRevision, contentHash)
+      await finalizeDropboxPushState(metadata.rev, state.localRevision, path, contentHash)
       console.info('[Dropbox] push:unchanged', { filePath: path })
       return { status: 'clean' as const }
     }
@@ -310,7 +310,7 @@ export const createDropbox = (deps: DropboxProviderDeps) => {
       throw error
     }
 
-    await finalizeDropboxPushState(upload.rev, state.localRevision, contentHash)
+    await finalizeDropboxPushState(upload.rev, state.localRevision, path, contentHash)
 
     console.info('[Dropbox] push:ok', { filePath: path, rev: upload.rev })
     return { status: 'pushed' as const, metadata: upload }

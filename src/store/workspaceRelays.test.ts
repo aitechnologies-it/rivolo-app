@@ -7,17 +7,21 @@ const transport = vi.hoisted(() => ({
   starts: [] as { onChanged: (event?: unknown) => void; onError: (message: string) => void; onReady: () => void; stop: ReturnType<typeof vi.fn> }[],
   gate: null as Promise<void> | null,
   fail: false,
+  folder: '/drives/d/items/team' as string | null,
 }))
-const pulls = vi.hoisted(() => ({ pullHiddenWorkspace: vi.fn(async () => true) }))
+const pulls = vi.hoisted(() => ({ pullHiddenWorkspace: vi.fn(async () => true), catchUpWorkspace: vi.fn<(id: string) => Promise<boolean>>().mockResolvedValue(true) }))
 vi.mock('./syncActions', () => pulls)
-vi.mock('../lib/oneDriveDailyState', () => ({ targetFromState: () => ({ provider: 'onedrive', folder: '/drives/d/items/team', account: 'alice', generation: 1 }) }))
+vi.mock('../lib/tabSyncCoordinator', () => ({ getTabSyncBlockReason: () => null }))
+vi.mock('../lib/oneDriveDailyState', () => ({ targetFromState: () => ({ provider: 'onedrive', folder: transport.folder, account: 'alice', generation: 1 }) }))
 vi.mock('../lib/workspaceRuntime', () => ({
+  isActiveWorkspace: (id: string) => id !== 'team',
+  useWorkspaceStore: { getState: () => ({ registry: { version: 1, legacyRole: 'personal', secondaryId: 'team', personalColor: 'green' } }) },
   assertWorkspaceCanSync: async () => {
     if (transport.gate) await transport.gate
     if (transport.fail) throw new Error('Workspaces were set up in another tab.')
   },
   getWorkspaceProviders: () => ({
-    sync: { getActiveProviderId: async () => { if (transport.gate) await transport.gate; return 'onedrive' }, getActiveProviderStatus: async () => ({ connected: true, notebookChannel: '/drives/d/items/team' }) },
+    sync: { getActiveProviderId: async () => { if (transport.gate) await transport.gate; return 'onedrive' }, getActiveProviderStatus: async () => ({ connected: true, notebookChannel: transport.folder }) },
     oneDriveState: { getOneDriveState: async () => ({}) },
     oneDriveEvents: {
       startDailyOneDriveEvents: (_target: unknown, onChanged: (event?: unknown) => void, onError: (message: string) => void, onReady: () => void) => {
@@ -36,6 +40,8 @@ beforeEach(() => {
   transport.starts = []
   transport.gate = null
   transport.fail = false
+  transport.folder = '/drives/d/items/team'
+  pulls.catchUpWorkspace.mockClear()
   pulls.pullHiddenWorkspace.mockClear()
 })
 afterEach(() => { vi.useRealTimers() })
@@ -91,4 +97,22 @@ it('counts a workspace as current only while connected and recently checked in f
   relays.noteFullCheck('team')
   relays.markNotCurrent('team')
   expect(relays.isWorkspaceCurrent('team')).toBe(false)
+})
+
+it('follows the Team channel resolved during an inactive catch-up', async () => {
+  vi.useFakeTimers()
+  transport.folder = null
+  const relays = await import('./workspaceRelays')
+  expect(await relays.followWorkspace('team')).toBe(false)
+  pulls.catchUpWorkspace.mockImplementationOnce(async () => {
+    transport.folder = '/drives/d/items/new-team'
+    return true
+  })
+
+  await relays.resyncInactiveNotebooks()
+  expect(pulls.catchUpWorkspace).toHaveBeenCalledExactlyOnceWith('team')
+  expect(transport.starts).toHaveLength(1)
+  transport.starts[0].onChanged({ type: 'day-changed', dayId: '2026-11-24' })
+  await vi.advanceTimersByTimeAsync(600)
+  expect(pulls.pullHiddenWorkspace).toHaveBeenCalledWith('team', ['2026-11-24'])
 })

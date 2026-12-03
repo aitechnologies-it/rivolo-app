@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { SYNC_PROVIDER_LABELS } from '../../lib/syncState'
 import {
   getWorkspaceProviders,
@@ -110,7 +110,6 @@ type WorkspacesSectionProps = {
 
 const titleFor = (role: WorkspaceRole) => WORKSPACE_LABELS[role].name
 const descriptionFor = (role: WorkspaceRole) => role === 'personal' ? 'Private notebook' : 'Shared notebook'
-const workspaceUrl = (role: WorkspaceRole) => `/settings?workspace=${role}`
 
 function WorkspaceStatus({ status }: { status?: RowStatus }) {
   if (!status) return null
@@ -125,6 +124,12 @@ function WorkspaceStatus({ status }: { status?: RowStatus }) {
 }
 
 export default function WorkspacesSection({ role, refreshKey, children }: WorkspacesSectionProps) {
+  const { search, hash } = useLocation()
+  const workspaceUrl = (role: WorkspaceRole) => {
+    const params = new URLSearchParams(search)
+    params.set('workspace', role)
+    return { pathname: '/settings', search: params.toString(), hash }
+  }
   const personalColor = useWorkspaceStore((state) => state.registry?.personalColor ?? 'green')
   const updatePersonalColor = useWorkspaceStore((state) => state.updatePersonalColor)
   const statuses = useRowStatuses(refreshKey)
