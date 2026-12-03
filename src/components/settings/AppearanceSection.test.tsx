@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import AppearanceSection from './AppearanceSection'
@@ -11,7 +11,6 @@ const renderSection = (overrides: Overrides = {}) => {
     appIdentity: 'rivolo',
     onAppIdentityChange: vi.fn(),
     wallpaper: 'thoughts-light',
-    highlightInputMode: false,
     autocorrection: true,
     animations: true,
     fontPreset: 'monospace',
@@ -19,7 +18,6 @@ const renderSection = (overrides: Overrides = {}) => {
     bodyFontChoice: 'iawriter',
     onThemePreferenceChange: vi.fn(),
     onWallpaperChange: vi.fn(),
-    onHighlightInputModeChange: vi.fn(),
     onAutocorrectionChange: vi.fn(),
     onAnimationsChange: vi.fn(),
     onFontPresetChange: vi.fn(),
@@ -33,12 +31,14 @@ const renderSection = (overrides: Overrides = {}) => {
 }
 
 describe('AppearanceSection', () => {
-  it.each([false, true])('offers the identity selector with advanced=%s', async (advanced) => {
+  it.each([false, true])('offers the app icon choice with advanced=%s', async (advanced) => {
     const onAppIdentityChange = vi.fn()
     renderSection({ advanced, appIdentity: 'ait', onAppIdentityChange })
-    expect(screen.getByRole('button', { name: 'AIT', exact: true })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('img', { name: 'Rivolo x AIT app icon' })).toHaveAttribute('src', '/icons/ait-180.png')
-    await userEvent.click(screen.getByRole('button', { name: 'Rivolo', exact: true }))
+    const icons = screen.getByRole('radiogroup', { name: 'App icon' })
+    const ait = within(icons).getByRole('radio', { name: 'Rivolo x AIT' })
+    expect(ait).toBeChecked()
+    expect(ait.closest('label')?.querySelector('img')).toHaveAttribute('src', '/icons/ait-180.png')
+    await userEvent.click(within(icons).getByRole('radio', { name: 'Rivolo' }))
     expect(onAppIdentityChange).toHaveBeenCalledExactlyOnceWith('rivolo')
   })
 
@@ -65,7 +65,6 @@ describe('AppearanceSection', () => {
     expect(screen.getByRole('button', { name: 'Proportional' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('switch', { name: 'Autocorrection' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'No background' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('switch', { name: 'Highlight input mode (mobile only)' })).not.toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: 'Animations' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Bree Serif' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Inconsolata' })).not.toBeInTheDocument()
@@ -88,7 +87,7 @@ describe('AppearanceSection', () => {
       'aria-pressed',
       'true',
     )
-    expect(screen.getByRole('switch', { name: 'Highlight input mode (mobile only)' })).toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: /highlight input mode/i })).not.toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Rivolo Light' }))
     expect(onWallpaperChange).toHaveBeenCalledExactlyOnceWith('thoughts-light')

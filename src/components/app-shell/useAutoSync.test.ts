@@ -18,10 +18,26 @@ const syncActions = vi.hoisted(() => ({
   recordBlockedPush: vi.fn(),
   recordSyncAttention: vi.fn(),
   clearSyncIssue: vi.fn(),
+  pullHiddenWorkspace: vi.fn(async () => undefined),
 }))
 
 vi.mock('../../lib/tabSyncCoordinator', () => coordinator)
 vi.mock('../../store/syncActions', () => syncActions)
+// The hook reads the shown notebook's providers; this test runs one notebook.
+vi.mock('../../lib/workspaceRuntime', async () => {
+  const sync = await import('../../lib/sync')
+  const oneDriveState = await import('../../lib/oneDriveState')
+  const oneDriveEvents = await import('../../lib/oneDriveEvents')
+  const editor = await import('../../lib/pendingEditorSaves')
+  const state = { activeId: 'legacy', registry: null }
+  return {
+    useWorkspaceStore: Object.assign((selector: (state: { activeId: string }) => unknown) => selector(state), { getState: () => state }),
+    getWorkspaceProviders: () => ({ sync, oneDriveState, oneDriveEvents, dropbox: {}, googleDrive: {} }),
+    getWorkspaceStorage: () => ({ editor }),
+    isActiveWorkspace: () => true,
+    assertWorkspaceCanSync: async () => undefined,
+  }
+})
 
 describe('useAutoSync tab coordination', () => {
   beforeEach(() => {
@@ -53,7 +69,7 @@ describe('useAutoSync tab coordination', () => {
       pending = []
       providerState.getActiveProviderStatus.mockResolvedValue({ localDirty: true })
       await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
-      expect(syncActions.pushToSyncAndRefresh).toHaveBeenCalledWith(false)
+      expect(syncActions.pushToSyncAndRefresh).toHaveBeenCalledWith(false, 'legacy')
     } finally { unregister(); hook.unmount() }
   })
 
@@ -140,7 +156,7 @@ describe('useAutoSync tab coordination', () => {
     )
 
     await waitFor(() => {
-      expect(syncActions.pushToSyncAndRefresh).toHaveBeenCalledWith(false)
+      expect(syncActions.pushToSyncAndRefresh).toHaveBeenCalledWith(false, 'legacy')
     })
     expect(syncActions.pullFromSyncAndRefresh).not.toHaveBeenCalled()
   })

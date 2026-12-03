@@ -1,20 +1,24 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { completeDropboxAuth } from '../lib/dropbox'
+import { getPendingAuthWorkspaceId } from '../lib/workspaceProviders'
+import { getWorkspaceProviders, isActiveWorkspace, settingsPathForCallback } from '../lib/workspaceRuntime'
 import { useDropboxStore } from '../store/useDropboxStore'
 import { useSyncStore } from '../store/useSyncStore'
+import { resyncHiddenNotebook } from '../store/workspaceRelays'
 
 export default function DropboxCallback() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { loadState: loadDropboxState } = useDropboxStore()
-  const { setActiveProvider } = useSyncStore()
+  const loadSyncState = useSyncStore((state) => state.loadState)
   const errorParam = searchParams.get('error_description') ?? searchParams.get('error')
   const code = searchParams.get('code')
   const state = searchParams.get('state')
   const initialError = errorParam ? `Dropbox auth failed: ${errorParam}` : code ? null : 'Missing Dropbox authorization code.'
   const [status, setStatus] = useState(initialError ? 'Dropbox connection could not be completed.' : 'Connecting to Dropbox...')
   const [error, setError] = useState<string | null>(initialError)
+  // Read once, before completion clears the pending sign-in.
+  const [workspaceId] = useState(() => getPendingAuthWorkspaceId('dropbox'))
 
   useEffect(() => {
     if (initialError || !code) {
@@ -23,16 +27,24 @@ export default function DropboxCallback() {
 
     void (async () => {
       try {
-        await completeDropboxAuth(code, state)
-        await loadDropboxState()
-        await setActiveProvider('dropbox')
+        // Dropbox is connected from Settings only.
+        const returnPath = await settingsPathForCallback(workspaceId)
+        await getWorkspaceProviders(workspaceId).dropboxAuth.completeDropboxAuth(code, state)
+        await getWorkspaceProviders(workspaceId).sync.setActiveProviderId('dropbox')
+        if (isActiveWorkspace(workspaceId)) {
+          await loadDropboxState()
+          await loadSyncState()
+        } else {
+          // Connected from Settings while the Timeline shows another notebook.
+          void resyncHiddenNotebook(workspaceId)
+        }
         setStatus('Dropbox connected. Redirecting...')
-        navigate('/settings', { replace: true })
+        navigate(returnPath, { replace: true })
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Dropbox connect failed.')
       }
     })()
-  }, [code, initialError, loadDropboxState, navigate, setActiveProvider, state])
+  }, [code, initialError, loadDropboxState, loadSyncState, navigate, state, workspaceId])
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">

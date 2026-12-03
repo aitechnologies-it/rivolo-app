@@ -9,8 +9,8 @@ import { groupLineAttribution } from '../../lib/editor/blameGutter'
 
 const mocks = vi.hoisted(() => ({ state: vi.fn(), dailyState: vi.fn(), lastSyncAt: 1 }))
 vi.mock('../../lib/oneDriveState', () => ({ getOneDriveState: mocks.state }))
-vi.mock('../../lib/oneDriveDailyState', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../../lib/oneDriveDailyState')>(),
+vi.mock('../../lib/dailySyncState', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../lib/dailySyncState')>(),
   getDailyState: mocks.dailyState,
 }))
 vi.mock('../../store/useSyncStore', () => ({ useSyncStore: (selector: (state: unknown) => unknown) => selector({ activeProvider: 'onedrive', status: { lastSyncAt: mocks.lastSyncAt } }) }))
@@ -102,6 +102,21 @@ describe('day author gutter data', () => {
     rerender({ content: 'First\nRemote' })
     await waitFor(() => expect(result.current.attribution?.[1].author).toBe('Carol'))
     expect(mocks.state).toHaveBeenCalledTimes(2)
+  })
+  it('keeps authors visible across a sync and shows them at once in a remounted editor', async () => {
+    const base = await writeNotebookAuthors(notebook('Kept line\nOther line'), new Map([[dayId, ['Bob', 'Carol']]]))
+    mocks.state.mockResolvedValue({ mergeBaseContent: base, accountName: 'Alice' })
+    const content = 'Kept line\nOther line'
+    const first = renderHook(() => useDayAttribution(dayId, content, timestamp, true))
+    await waitFor(() => expect(first.result.current.attribution?.[1].author).toBe('Carol'))
+    // A sync changes the source; the authors stay until the new ones arrive.
+    mocks.lastSyncAt++
+    first.rerender()
+    expect(first.result.current.attribution?.[1].author).toBe('Carol')
+    first.unmount()
+    // Coming back to the workspace mounts the editor again with the same text.
+    const again = renderHook(() => useDayAttribution(dayId, content, timestamp, true))
+    expect(again.result.current.attribution?.[1].author).toBe('Carol')
   })
   it('debounces rapid edits and ignores an obsolete baseline read', async () => {
     let finish!: (value: unknown) => void

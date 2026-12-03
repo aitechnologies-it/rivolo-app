@@ -1,11 +1,8 @@
 import { useEffect, useState } from 'react'
-import {
-  importMarkdownToDb,
-  listRollbackBackups,
-  type ImportRollbackBackup,
-} from '../../lib/importExport'
+import type { ImportRollbackBackup } from '../../lib/importExport'
+import { assertWorkspaceTakesNotes, getWorkspaceStorage } from '../../lib/workspaceRuntime'
 import { claimPrimaryTabForSync } from '../../lib/tabSyncCoordinator'
-import { buttonPrimary, buttonSecondary } from '../../lib/ui'
+import { buttonSecondary } from '../../lib/ui'
 import type { SyncProviderId } from '../../lib/syncState'
 import AccordionRow from './AccordionRow'
 
@@ -16,12 +13,19 @@ export type CloudVersionHistory = {
 }
 
 type DataSectionProps = {
+  // The notebook whose backups this panel lists and restores; Settings
+  // remounts the panel for another notebook.
+  workspaceId: string
   exportFileName: string
   importStatus: string | null
   onImport: (event: React.ChangeEvent<HTMLInputElement>) => void | Promise<void>
   onExport: () => void | Promise<void>
   onRestored: () => Promise<void> | void
   cloudHistory?: CloudVersionHistory | null
+  // Name the affected notebook in the restore confirmation.
+  targetName?: string | null
+  // From All no notebook is implied; the person picks one first.
+  chooseTarget?: { options: { id: string; name: string }[]; onChoose: (id: string) => void } | null
 }
 
 const formatBackupTime = (timestamp: number) => {
@@ -33,25 +37,32 @@ const formatBackupTime = (timestamp: number) => {
 }
 
 export default function DataSection({
+  workspaceId,
   exportFileName,
   importStatus,
   onImport,
   onExport,
   onRestored,
   cloudHistory,
+  targetName = null,
+  chooseTarget = null,
 }: DataSectionProps) {
   const [backups, setBackups] = useState<ImportRollbackBackup[]>([])
   const [status, setStatus] = useState<string | null>(null)
   const [restoring, setRestoring] = useState(false)
   const [backupsOpen, setBackupsOpen] = useState(false)
 
-  const loadBackups = async () => {
-    setBackups(await listRollbackBackups())
-  }
-
   useEffect(() => {
-    void loadBackups()
-  }, [])
+    let cancelled = false
+    void getWorkspaceStorage(workspaceId).backups.listRollbackBackups().then((loaded) => {
+      if (!cancelled) setBackups(loaded)
+    })
+    return () => { cancelled = true }
+  }, [workspaceId])
+
+  const loadBackups = async () => {
+    setBackups(await getWorkspaceStorage(workspaceId).backups.listRollbackBackups())
+  }
 
   const handleRestore = async (backup: ImportRollbackBackup) => {
     setStatus(null)
@@ -62,13 +73,15 @@ export default function DataSection({
     }
 
     const confirmed = window.confirm(
-      `Replace current notes with the backup from ${formatBackupTime(backup.createdAt)} (${backup.dayCount} day(s))? A backup of the current notes is saved first.`,
+      `Replace ${targetName ? `the ${targetName} notes` : 'current notes'} with the backup from ${formatBackupTime(backup.createdAt)} (${backup.dayCount} day(s))? A backup of the current notes is saved first.`,
     )
     if (!confirmed) return
 
     setRestoring(true)
     try {
-      await importMarkdownToDb(backup.contentMd, {
+      // A restore would give an unconnected, empty Team notebook local notes.
+      await assertWorkspaceTakesNotes(workspaceId)
+      await getWorkspaceStorage(workspaceId).importer.importMarkdownToDb(backup.contentMd, {
         replace: true,
         markDirty: true,
         allowUnsafeImport: true,
@@ -86,15 +99,36 @@ export default function DataSection({
   const showBackupTools = backups.length > 0 || Boolean(cloudHistory)
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
-      <h2 className="text-lg font-bold text-slate-700">Data</h2>
-      <p className="mt-1 text-xs text-slate-500">
-        Import or export Rivolo Markdown (.md) files. Each entry/day must start with &lt;!-- day:YYYY-MM-DD --&gt;.
+    <section className="settings-card">
+      <h2 className="settings-title">Data</h2>
+      {chooseTarget ? (
+        <>
+          <p className="mt-1 text-sm text-slate-600">
+            All shows both notebooks. Choose the one to import into, export, or restore.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {chooseTarget.options.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                className={`${buttonSecondary} min-h-11`}
+                onClick={() => chooseTarget.onChoose(option.id)}
+              >
+                {option.name}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : (
+      <>
+      <p className="mt-1 text-sm text-slate-600">
+        Import or export Rivolo Markdown (.md) files. Each day starts with{' '}
+        <code className="settings-literal whitespace-nowrap rounded bg-[var(--theme-surface-strong)] px-1 py-px text-[0.8125rem] text-slate-700">&lt;!-- day:YYYY-MM-DD --&gt;</code>.
       </p>
 
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <label
-          className={`${buttonSecondary} flex cursor-pointer items-center justify-center text-center`}
+          className={`${buttonSecondary} flex min-h-11 cursor-pointer items-center justify-center text-center has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--theme-accent-text)] has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-[var(--theme-surface)]`}
         >
           <span>Import Markdown (.md)</span>
           <input
@@ -105,7 +139,7 @@ export default function DataSection({
           />
         </label>
         <button
-          className={`${buttonPrimary} flex min-w-0 items-center justify-center overflow-hidden`}
+          className={`${buttonSecondary} flex min-h-11 min-w-0 items-center justify-center overflow-hidden`}
           type="button"
           onClick={onExport}
           title={`Export ${exportFileName}`}
@@ -196,6 +230,8 @@ export default function DataSection({
             {status && <p className="text-xs text-slate-500" role="status">{status}</p>}
           </AccordionRow>
         </div>
+      )}
+      </>
       )}
     </section>
   )

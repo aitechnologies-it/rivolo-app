@@ -4,7 +4,15 @@ import BottomTrayRow from './app-shell/BottomTrayRow'
 import MobileMenu from './app-shell/MobileMenu'
 import AttentionPopover from './app-shell/AttentionPopover'
 import ShortcutsPopover from './app-shell/ShortcutsPopover'
+import PageFind from './app-shell/PageFind'
 import AppLogo from './AppLogo'
+import { SYNC_PROVIDER_LABELS } from '../lib/syncState'
+
+const DISCONNECTED_SYNC_STATUS = { connected: false, targetName: null, localDirty: false }
+import WorkspaceChooser, { WorkspaceTitleBadge } from './workspaces/WorkspaceChooser'
+import { otherWorkspaceHasContent, usePersonalWorkspaceShown, useWorkspaceStore, workspaceRoleOf } from '../lib/workspaceRuntime'
+import { WORKSPACE_LABELS } from '../lib/workspacePresentation'
+import { fixedWorkspacesEnabled } from '../lib/deploymentPolicy'
 import { TIMELINE_SCROLL_TODAY_EVENT } from '../lib/timelineEvents'
 import { isApplePlatform, isPrimaryModifierPressed, preferredScrollBehavior } from '../lib/device'
 import { focusLauncher, isFocusOwnedByCard } from './app-shell/desktopCards'
@@ -15,6 +23,7 @@ import { useDatabaseLifecycle } from '../hooks/useDatabaseLifecycle'
 import { useKeyboardOffsetCssVar } from '../hooks/useKeyboardOffsetCssVar'
 import { useAutoSync } from './app-shell/useAutoSync'
 import { isProviderReady } from '../lib/llm/readiness'
+import { aitAssistantSelected, useAitAssistantSignIn, useAitAssistantStore } from '../lib/llm/aitAssistant'
 import { getSetupNotices } from '../lib/setupAttention'
 import { buildAttentionItems } from '../lib/attention'
 import { applyThemePreference, getNextThemePreference, themePreferenceLabels } from '../lib/theme'
@@ -36,6 +45,7 @@ const LOGO_FAST_CURRENT_RESET_MS = 900
 
 export default function AppShell() {
   const location = useLocation()
+  useAitAssistantSignIn()
   const loadSettings = useSettingsStore((state) => state.loadSettings)
   const timelineLoaded = useDaysStore((state) => state.loaded)
   const timelineLoading = useDaysStore((state) => state.loading)
@@ -43,6 +53,8 @@ export default function AppShell() {
   const provider = useSettingsStore((state) => state.provider)
   const providerSettings = useSettingsStore((state) => state.providerSettings)
   const llmSecrets = useSettingsStore((state) => state.llmSecrets)
+  const aitAssistant = useAitAssistantStore()
+  const aitAssistantChoice = useSettingsStore((state) => state.aitAssistantChoice)
   const dismissedSetupNotices = useSettingsStore((state) => state.dismissedSetupNotices)
   const dismissSetupNotice = useSettingsStore((state) => state.dismissSetupNotice)
   const themePreference = useSettingsStore((state) => state.themePreference)
@@ -51,7 +63,6 @@ export default function AppShell() {
   const desktopAuthors = useSettingsStore((state) => state.desktopAuthors)
   const updateDesktopAuthors = useSettingsStore((state) => state.updateDesktopAuthors)
   const wallpaper = useSettingsStore((state) => state.wallpaper)
-  const highlightInputMode = useSettingsStore((state) => state.highlightInputMode)
   const loadSyncState = useSyncStore((state) => state.loadState)
   const syncStatus = useSyncStore((state) => state.status)
   const syncing = useSyncStore((state) => state.syncing)
@@ -62,10 +73,20 @@ export default function AppShell() {
   const mode = useUIStore((state) => state.mode)
   const setMode = useUIStore((state) => state.setMode)
   const chatPanelOpen = useUIStore((state) => state.chatPanelOpen)
+  const setChatPanelOpen = useUIStore((state) => state.setChatPanelOpen)
   const desktopPanelExpanded = useUIStore((state) => state.desktopPanelExpanded)
   const timelineEmpty = useUIStore((state) => state.timelineEmpty)
   const tabSync = useTabSyncState()
   useDatabaseLifecycle()
+  const workspaceStatus = useWorkspaceStore((state) => state.status)
+  const [workspaceSheetOpen, setWorkspaceSheetOpen] = useState(false)
+  const workspaceView = useWorkspaceStore((state) => state.view)
+  const workspaceRegistry = useWorkspaceStore((state) => state.registry)
+  const activeWorkspaceId = useWorkspaceStore((state) => state.activeId)
+  const initializeWorkspaces = useWorkspaceStore((state) => state.initialize)
+  useEffect(() => {
+    void initializeWorkspaces()
+  }, [initializeWorkspaces])
   const [showShortcuts, setShowShortcuts] = useState(false)
   const [isScrolled, setIsScrolled] = useState(false)
   const [showScrollToToday, setShowScrollToToday] = useState(false)
@@ -101,7 +122,11 @@ export default function AppShell() {
   const isDesktopHome = isHome && !isNarrowViewportMode
   const isDesktopChatMode = isDesktopHome && mode === 'chat'
   const isDesktopSearchCardOpen = isDesktopHome && mode === 'search'
-  const showTrayRow = isHome
+  // All is a read-only view: Search and Ask Rivolo belong to one notebook.
+  const isAllView = workspaceStatus === 'ready' && workspaceView === 'all'
+  // The tray waits for the workspace registry, like the timeline it serves;
+  // otherwise its bare Menu button flashes before the composer mounts.
+  const showTrayRow = isHome && workspaceStatus !== 'loading' && !(isAllView && !isNarrowViewportMode)
   const isMobileHome = isHome && isNarrowViewportMode
   const isMobileChatOverlayUp = isMobileHome && mode === 'chat' && chatPanelOpen
   // The full-screen mobile chat renders its own brand bar, so the shell's logo
@@ -110,19 +135,28 @@ export default function AppShell() {
   const showLauncherButtons = !isNarrowViewportMode
   const launcherSpread = !isNarrowViewportMode
   const showDesktopShortcutsButton = isHome && !isNarrowViewportMode
-  const showDesktopAuthorsButton = showDesktopShortcutsButton && (activeProvider === 'onedrive' || syncStatus.daily)
+  const personalShown = usePersonalWorkspaceShown()
+  const showDesktopAuthorsButton = showDesktopShortcutsButton && (isAllView ||
+    (!personalShown && (activeProvider === 'onedrive' || syncStatus.daily) && workspaceStatus !== 'loading' && workspaceStatus !== 'error'))
   const showDesktopThemeButton = !isNarrowViewportMode && location.pathname !== '/settings'
   const syncDirection = syncOperation === 'push' ? 'up' : 'down'
+  const directAssistantReady = isProviderReady(provider, providerSettings, llmSecrets)
+  const managedAssistant = aitAssistantSelected(aitAssistant, aitAssistantChoice, directAssistantReady)
   const setupNotices = attentionLoaded
     ? getSetupNotices({
-        aiNeedsSetup: !isProviderReady(provider, providerSettings, llmSecrets),
-        syncNeedsSetup: activeProvider === null,
+        aiNeedsSetup: managedAssistant ? !aitAssistant.expiresAt : !directAssistantReady,
+        aiSetup: fixedWorkspacesEnabled() ? (aitAssistant.model && aitAssistantChoice !== 'custom' ? 'onedrive' : undefined) : undefined,
+        syncNeedsSetup: activeProvider === null && (workspaceStatus !== 'ready' || workspaceView === 'team'),
         dismissed: dismissedSetupNotices,
+        syncNotice: workspaceStatus === 'ready' ? 'team' : 'default',
       })
     : []
   const attentionItems = buildAttentionItems({
     persistFailureMessage,
-    syncAttentionMessage: syncAttention?.message ?? null,
+    // Sync problems name the workspace they belong to.
+    syncAttentionMessage: syncAttention?.message
+      ? workspaceStatus === 'ready' ? `${WORKSPACE_LABELS[workspaceRoleOf(workspaceRegistry, activeWorkspaceId) ?? 'personal'].name}: ${syncAttention.message}` : syncAttention.message
+      : null,
     activeSyncProvider: activeProvider,
     setupNotices,
   })
@@ -221,8 +255,6 @@ export default function AppShell() {
     <div className={`relative flex-1 w-full ${showLauncherButtons ? 'hidden' : ''}`}>
       <div
         id="bottom-tray"
-        data-mode={mode}
-        data-highlight-input={highlightInputMode}
         className="bottom-tray-shell hero-ui-fade-down flex-1 rounded-[2.5rem] border border-[var(--theme-border)] bg-[var(--theme-surface)] p-2 shadow-[0_6px_18px_rgb(var(--theme-shadow-color)/0.16)] transition duration-300 sm:p-3"
       />
     </div>
@@ -388,8 +420,20 @@ export default function AppShell() {
     if (isMobileHome && mode === 'timeline') setMode('chat')
   }, [isMobileHome, mode, setMode])
 
+  // All renders no search or chat card: close them. Phones keep their home
+  // mode, which only shows the chat overlay while the panel is open.
+  useEffect(() => {
+    if (!isAllView) return
+    if (!isNarrowViewportMode && mode !== 'timeline') setMode('timeline')
+    if (chatPanelOpen) setChatPanelOpen(false)
+  }, [chatPanelOpen, isAllView, isNarrowViewportMode, mode, setChatPanelOpen, setMode])
+
   useKeyboardOffsetCssVar()
-  useAutoSync(syncStatus, activeProvider)
+  // Without a verified workspace mapping, nothing syncs: the notebook behind
+  // the shell may not be the one the person expects.
+  const workspaceSyncBlocked = workspaceStatus === 'loading' || workspaceStatus === 'error'
+  const syncStatusWorkspaceId = useSyncStore((state) => state.statusWorkspaceId)
+  useAutoSync(workspaceSyncBlocked ? DISCONNECTED_SYNC_STATUS : syncStatus, workspaceSyncBlocked ? null : activeProvider, syncStatusWorkspaceId)
 
   useEffect(() => {
     if (!showShortcuts) return
@@ -409,12 +453,13 @@ export default function AppShell() {
 
       if (hasPrimaryModifier && !event.altKey && !event.shiftKey && key === 's') {
         event.preventDefault()
+        if (isAllView || workspaceSyncBlocked) return
         void pushToSyncAndRefresh()
         return
       }
 
       if (hasPrimaryModifier && !event.altKey && !event.shiftKey && (key === 'k' || key === 'f')) {
-        if (!isHome) return
+        if (!isHome || isAllView) return
         event.preventDefault()
 
         const nextMode = key === 'k' ? 'chat' : 'search'
@@ -435,24 +480,11 @@ export default function AppShell() {
         setMode(nextMode)
         return
       }
-
-      if (hasPrimaryModifier && event.shiftKey && !event.altKey && key === 's') {
-        if (!isDesktopHome) return
-        event.preventDefault()
-        if (mode === 'chat') {
-          const moveFocus = isFocusOwnedByCard('chat')
-          setMode('timeline')
-          if (moveFocus) focusLauncher('chat')
-          return
-        }
-        setMode('chat')
-        return
-      }
     }
 
     window.addEventListener('keydown', handleKeydown, true)
     return () => window.removeEventListener('keydown', handleKeydown, true)
-  }, [isDesktopHome, isHome, mode, setMode])
+  }, [isAllView, isDesktopHome, isHome, mode, setMode, workspaceSyncBlocked])
 
   useEffect(() => {
     if (!isDesktopHome) return
@@ -488,6 +520,26 @@ export default function AppShell() {
     })
   }, [isHome, isNarrowViewportMode, mode])
 
+  const isSettings = location.pathname === '/settings'
+  const fixedWorkspaces = fixedWorkspacesEnabled()
+  const logoIdentity = fixedWorkspaces ? 'rivolo' : appIdentity
+  const showWorkspaceBadge = isSettings && fixedWorkspaces && workspaceStatus === 'ready'
+  // The chooser belongs to the timeline title; Settings has its own rows.
+  const showWorkspaceChooser = isHome && fixedWorkspaces && (workspaceStatus === 'ready' || workspaceStatus === 'needs-role')
+  // An empty workspace keeps its badge when the other one has notes or sync.
+  const heroCheckWanted = showWorkspaceChooser && workspaceStatus === 'ready' && isTimelineEmpty
+  const [heroCheck, setHeroCheck] = useState<{ workspaceId: string; keep: boolean } | null>(null)
+  useEffect(() => {
+    if (!heroCheckWanted) return
+    let cancelled = false
+    void otherWorkspaceHasContent(activeWorkspaceId).then((keep) => {
+      if (!cancelled) setHeroCheck({ workspaceId: activeWorkspaceId, keep })
+    }, () => undefined)
+    return () => { cancelled = true }
+  }, [activeWorkspaceId, heroCheckWanted])
+  // A notebook waiting for its role keeps the badge: it opens the role prompt.
+  const chooserOnHero = (showWorkspaceChooser && workspaceStatus === 'needs-role') ||
+    (heroCheckWanted && heroCheck?.workspaceId === activeWorkspaceId && heroCheck.keep)
   const logoLink = (
     <NavLink
       to="/"
@@ -497,7 +549,7 @@ export default function AppShell() {
       aria-label="Home"
       onClick={handleLogoClick}
     >
-      <AppLogo identity={appIdentity} />
+      <AppLogo identity={logoIdentity} />
       <svg
         className="logo-current"
         viewBox="0 0 120 12"
@@ -517,14 +569,36 @@ export default function AppShell() {
       </svg>
     </NavLink>
   )
+  const titleControl = showWorkspaceChooser || showWorkspaceBadge ? (
+    <div
+      className="workspace-title relative z-10 flex items-center justify-self-center"
+      data-keep-chooser={chooserOnHero ? 'true' : undefined}
+    >
+      {logoLink}
+      <span aria-hidden="true" className="workspace-times hero-ui-fade-up relative z-10 px-0.5 text-xs text-[var(--theme-text-subtle)]">×</span>
+      {showWorkspaceChooser ? (
+        <WorkspaceChooser
+          narrow={isNarrowViewportMode}
+          shortcutEnabled={!isWelcomeVisible || chooserOnHero}
+          onSheetOpenChange={setWorkspaceSheetOpen}
+          existingNotebook={activeProvider
+            ? [SYNC_PROVIDER_LABELS[activeProvider], syncStatus.targetName].filter(Boolean).join(' · ')
+            : 'On this device only'}
+        />
+      ) : <WorkspaceTitleBadge view={workspaceView} personalColor={workspaceRegistry?.personalColor ?? 'green'} />}
+    </div>
+  ) : logoLink
 
   return (
     <div
+      // The phone workspace sheet is modal; it renders outside this root.
+      inert={workspaceSheetOpen}
       className="app-shell-root min-h-full text-[var(--theme-text)]"
       data-desktop-card-open={isDesktopChatMode || isDesktopSearchCardOpen ? 'true' : 'false'}
       data-desktop-panel-expanded={desktopPanelExpanded ? 'true' : 'false'}
       data-desktop-authors={showDesktopAuthorsButton && desktopAuthors ? 'true' : 'false'}
       data-mobile-home={isMobileHome ? 'true' : 'false'}
+      data-page={isSettings ? 'settings' : undefined}
       data-mode={mode}
     >
       {/* Fixed header blur: full width, fading out downwards (see .app-shell-header-blur) */}
@@ -571,7 +645,7 @@ export default function AppShell() {
             )}
             {!isNarrowViewportMode && <div id="header-undo-slot" className="flex items-center" />}
           </div>
-          {logoLink}
+          {titleControl}
           <div className="relative z-10 flex items-center justify-end gap-1 sm:gap-2">
             {showAttention && (
               <AttentionPopover
@@ -631,7 +705,7 @@ export default function AppShell() {
               buttonClassName={topIconButton}
             />
           </div>
-          {logoLink}
+          {titleControl}
           <span />
         </header>
       )}
@@ -688,6 +762,8 @@ export default function AppShell() {
         <Outlet />
       </main>
 
+      <PageFind key={`${location.pathname}:${workspaceView}`} />
+
       {showTrayRow && (
         <BottomTrayRow
           mode={mode}
@@ -709,8 +785,10 @@ export default function AppShell() {
               onNavigate={() => {
                 sessionStorage.setItem('timeline-scroll', String(window.scrollY))
               }}
+              readOnlyView={isAllView || workspaceSyncBlocked}
             />
           ) : null}
+          showVeil={!isAllView}
           showScrollToToday={showScrollToToday && !isMobileChatOverlayUp}
           showLauncherButtons={showLauncherButtons}
           launcherSpread={launcherSpread}

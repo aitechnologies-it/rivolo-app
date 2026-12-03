@@ -1,7 +1,13 @@
 import { create } from 'zustand'
-import { getOneDriveState, updateOneDriveFilePath } from '../lib/oneDriveState'
-import { getOneDriveStatus } from '../lib/oneDrive'
-import { getNotebookProgress, targetFromState } from '../lib/oneDriveDailyState'
+import type { OneDriveState } from '../lib/oneDriveState'
+import { targetFromState } from '../lib/oneDriveDailyState'
+import {
+  getActiveWorkspaceId,
+  getWorkspaceProviders,
+  getWorkspaceStorage,
+  isActiveWorkspace,
+  useWorkspaceStore,
+} from '../lib/workspaceRuntime'
 
 export type OneDriveViewState = {
   filePath: string
@@ -19,10 +25,10 @@ export type OneDriveViewState = {
   updateFilePath: (path: string) => Promise<void>
 }
 
-const stateToView = async (state: Awaited<ReturnType<typeof getOneDriveState>>) => {
+const stateToView = async (workspaceId: string, state: OneDriveState) => {
   const target = targetFromState(state)
-  const progress = target ? await getNotebookProgress(target) : null
-  const status = await getOneDriveStatus()
+  const progress = target ? await getWorkspaceStorage(workspaceId).dailyState.getNotebookProgress(target) : null
+  const status = await getWorkspaceProviders(workspaceId).oneDrive.getOneDriveStatus()
   return ({
   filePath: state.filePath ?? '',
   lastRemoteRev: state.lastRemoteRev,
@@ -37,6 +43,15 @@ const stateToView = async (state: Awaited<ReturnType<typeof getOneDriveState>>) 
   offlineProgress: progress && !progress.inventoryComplete ? `Loading notebook for offline use: ${progress.loaded} of ${progress.total} days. Keep Rivolo open to finish.` : null,
 }) }
 
+export type OneDriveView = Awaited<ReturnType<typeof stateToView>>
+
+// One notebook's OneDrive state, read by its workspace ID whether or not it is shown.
+export const readOneDriveView = async (workspaceId: string) =>
+  stateToView(workspaceId, await getWorkspaceProviders(workspaceId).oneDriveState.getOneDriveState())
+
+export const updateOneDriveTarget = async (workspaceId: string, path: string) =>
+  stateToView(workspaceId, await getWorkspaceProviders(workspaceId).oneDriveState.updateOneDriveFilePath(path))
+
 export const useOneDriveStore = create<OneDriveViewState>((set) => ({
   filePath: '',
   lastRemoteRev: null,
@@ -50,6 +65,18 @@ export const useOneDriveStore = create<OneDriveViewState>((set) => ({
   notebookFolder: null,
   offlineProgress: null,
 
-  loadState: async () => set(await stateToView(await getOneDriveState())),
-  updateFilePath: async (path: string) => set(await stateToView(await updateOneDriveFilePath(path))),
+  loadState: async () => {
+    const workspaceId = getActiveWorkspaceId()
+    const view = await readOneDriveView(workspaceId)
+    if (isActiveWorkspace(workspaceId)) set(view)
+  },
+  updateFilePath: async (path: string) => {
+    const workspaceId = getActiveWorkspaceId()
+    const view = await updateOneDriveTarget(workspaceId, path)
+    if (isActiveWorkspace(workspaceId)) set(view)
+  },
 }))
+
+useWorkspaceStore.subscribe((state, previous) => {
+  if (state.activeId !== previous.activeId) void useOneDriveStore.getState().loadState()
+})

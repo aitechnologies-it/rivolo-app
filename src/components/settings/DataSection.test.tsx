@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DataSection from './DataSection'
+import { LEGACY_WORKSPACE_ID } from '../../lib/workspaceIds'
 
 const importExport = vi.hoisted(() => ({
   listRollbackBackups: vi.fn(),
@@ -22,6 +23,7 @@ const backup = {
 
 const renderSection = (overrides: Partial<React.ComponentProps<typeof DataSection>> = {}) => {
   const props: React.ComponentProps<typeof DataSection> = {
+    workspaceId: LEGACY_WORKSPACE_ID,
     exportFileName: 'inbox.md',
     importStatus: null,
     onImport: vi.fn(),
@@ -75,6 +77,32 @@ describe('DataSection', () => {
     })
     expect(onRestored).toHaveBeenCalled()
     expect(screen.getByRole('status')).toHaveTextContent('Backup restored.')
+  })
+
+  it('names the workspace a restore replaces', async () => {
+    const confirm = vi.fn().mockReturnValue(false)
+    vi.stubGlobal('confirm', confirm)
+    importExport.listRollbackBackups.mockResolvedValue([backup])
+    renderSection({ targetName: 'Team' })
+
+    expect(screen.getByRole('heading', { name: 'Data', exact: true })).toBeVisible()
+    await userEvent.click(await screen.findByRole('button', { name: 'Local backups' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    expect(confirm.mock.calls[0][0]).toContain('Replace the Team notes')
+    expect(importExport.importMarkdownToDb).not.toHaveBeenCalled()
+  })
+
+  it('asks for a workspace before offering import, export or restore from All', async () => {
+    importExport.listRollbackBackups.mockResolvedValue([backup])
+    const onChoose = vi.fn()
+    renderSection({ chooseTarget: { options: [{ id: 'personal', name: 'Personal' }, { id: 'team', name: 'Team' }], onChoose } })
+
+    expect(screen.queryByText('Import Markdown (.md)')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Export inbox.md' })).not.toBeInTheDocument()
+    await waitFor(() => expect(importExport.listRollbackBackups).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: 'Local backups' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Team' }))
+    expect(onChoose).toHaveBeenCalledWith('team')
   })
 
   it('keeps cloud version history inside backup tools', async () => {

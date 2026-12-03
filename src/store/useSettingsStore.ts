@@ -28,7 +28,10 @@ import {
   type DismissedSetupNotices,
   type SetupNoticeId,
 } from '../lib/setupAttention'
-import { getJsonSetting, getSetting, setSetting, setSettings, updateJsonSetting } from '../lib/settingsRepository'
+import { getJsonSetting, getSetting, setJsonSetting, setSetting, setSettings, updateJsonSetting } from '../lib/settingsRepository'
+import type { AitAssistantChoice } from '../lib/llm/aitAssistant'
+import { readAitAssistantOptions, type AitAssistantOptions } from '../lib/llm/aitAssistantModels'
+import { fixedWorkspacesEnabled } from '../lib/deploymentPolicy'
 import {
   getLocalThemePreference,
   normalizeThemePreference,
@@ -45,6 +48,10 @@ type SettingsView = 'basic' | 'advanced'
 
 type SettingsState = {
   provider: LlmProviderId
+  aitAssistantChoice: AitAssistantChoice
+  aitAssistantOptions: AitAssistantOptions
+  selectAitAssistant: (choice: Exclude<AitAssistantChoice, null>) => Promise<void>
+  saveAitAssistantOptions: (update: (current: AitAssistantOptions) => AitAssistantOptions) => Promise<void>
   providerSettings: LlmProviderSettings
   llmSecrets: LlmSecrets
   allowWebSearch: boolean
@@ -56,7 +63,6 @@ type SettingsState = {
   themePreference: ThemePreference
   appIdentity: AppIdentity
   wallpaper: Wallpaper
-  highlightInputMode: boolean
   autocorrection: boolean
   mobileAuthors: boolean
   desktopAuthors: boolean
@@ -79,7 +85,6 @@ type SettingsState = {
   updateThemePreference: (themePreference: ThemePreference) => Promise<void>
   updateAppIdentity: (identity: AppIdentity) => void
   updateWallpaper: (wallpaper: Wallpaper) => Promise<void>
-  updateHighlightInputMode: (enabled: boolean) => Promise<void>
   updateAnimations: (enabled: boolean) => Promise<void>
   updateAutocorrection: (enabled: boolean) => Promise<void>
   updateMobileAuthors: (enabled: boolean) => Promise<void>
@@ -113,7 +118,7 @@ const knownNativeDefaultModels: Record<NativeLlmProviderId, string[]> = {
   // When changing a native default model, keep the previous default here for one release.
   gemini: [DEFAULT_LLM_PROVIDER_SETTINGS.gemini.model],
   anthropic: [DEFAULT_LLM_PROVIDER_SETTINGS.anthropic.model],
-  openai: [DEFAULT_LLM_PROVIDER_SETTINGS.openai.model],
+  openai: [DEFAULT_LLM_PROVIDER_SETTINGS.openai.model, 'gpt-5.4-mini'],
 }
 
 const readStoredString = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
@@ -200,6 +205,19 @@ const addModelSourcesToPersistedProviders = (
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   provider: 'gemini',
+  aitAssistantChoice: null,
+  aitAssistantOptions: readAitAssistantOptions(null),
+  selectAitAssistant: async (choice) => {
+    await serializeSettingsOperation(async () => {
+      await setSetting('llm.aitAssistantChoice', choice)
+      set({ aitAssistantChoice: choice })
+    })
+  },
+  saveAitAssistantOptions: (update) => serializeSettingsOperation(async () => {
+    const options = update(get().aitAssistantOptions)
+    await setJsonSetting('llm.aitAssistantOptions', options)
+    set({ aitAssistantOptions: options })
+  }),
   providerSettings: DEFAULT_LLM_PROVIDER_SETTINGS,
   llmSecrets: {},
   allowWebSearch: true,
@@ -211,7 +229,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   themePreference: getLocalThemePreference() ?? 'system',
   appIdentity: getInitialAppIdentity(),
   wallpaper: 'thoughts-light',
-  highlightInputMode: false,
   autocorrection: true,
   mobileAuthors: false,
   desktopAuthors: true,
@@ -233,6 +250,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     try {
       const [
         storedProvider,
+        storedAitAssistantChoice,
+        storedAitAssistantOptions,
         storedProviders,
         storedLlmSchemaVersion,
         legacyGeminiModel,
@@ -243,7 +262,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         storedSettingsView,
         storedTheme,
         storedWallpaper,
-        storedHighlightInputMode,
         storedAutocorrection,
         storedMobileAuthors,
         storedDesktopAuthors,
@@ -256,6 +274,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         storedDismissedSyncSetup,
       ] = await Promise.all([
         getSetting('llm.provider'),
+        getSetting('llm.aitAssistantChoice'),
+        getJsonSetting<unknown>('llm.aitAssistantOptions'),
         getJsonSetting<unknown>('llm.providers'),
         getSetting('llm.schemaVersion'),
         getSetting('llm.geminiModel'),
@@ -266,7 +286,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         getSetting('settings.view'),
         getSetting('appearance.theme'),
         getSetting('appearance.wallpaper'),
-        getSetting('appearance.highlightInputMode'),
         getSetting('appearance.autocorrection'),
         getSetting('appearance.mobileAuthors'),
         getSetting('appearance.desktopAuthors'),
@@ -312,7 +331,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
               storedWallpaper === 'thoughts-high'
             ? storedWallpaper
             : defaultWallpaper
-      const highlightInputMode = storedHighlightInputMode === 'true'
       const autocorrection = storedAutocorrection !== 'false'
       const mobileAuthors = storedMobileAuthors === 'true'
       const desktopAuthors = storedDesktopAuthors !== 'false'
@@ -365,9 +383,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       }
       if (storedTheme !== themePreference) migrations.push(['appearance.theme', themePreference])
       if (storedWallpaper !== wallpaper) migrations.push(['appearance.wallpaper', wallpaper])
-      if (storedHighlightInputMode !== 'true' && storedHighlightInputMode !== 'false') {
-        migrations.push(['appearance.highlightInputMode', highlightInputMode ? 'true' : 'false'])
-      }
       if (storedAutocorrection !== 'true' && storedAutocorrection !== 'false') {
         migrations.push(['appearance.autocorrection', autocorrection ? 'true' : 'false'])
       }
@@ -386,6 +401,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
       set({
         provider,
+        aitAssistantChoice: storedAitAssistantChoice === 'managed' || storedAitAssistantChoice === 'custom' ? storedAitAssistantChoice : null,
+        aitAssistantOptions: readAitAssistantOptions(storedAitAssistantOptions),
         providerSettings,
         llmSecrets,
         allowWebSearch,
@@ -393,7 +410,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         settingsView,
         themePreference,
         wallpaper,
-        highlightInputMode,
         autocorrection,
         mobileAuthors,
         desktopAuthors,
@@ -421,6 +437,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   selectProvider: async (provider) => {
     return serializeSettingsOperation(async () => {
+      if (fixedWorkspacesEnabled()) {
+        await setSettings([['llm.provider', provider], ['llm.aitAssistantChoice', 'custom']])
+        set({ provider, aitAssistantChoice: 'custom' })
+        return
+      }
       await setSetting('llm.provider', provider)
       set({ provider })
     })
@@ -539,13 +560,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     return serializeSettingsOperation(async () => {
       await setSetting('appearance.wallpaper', wallpaper)
       set({ wallpaper })
-    })
-  },
-
-  updateHighlightInputMode: async (enabled) => {
-    return serializeSettingsOperation(async () => {
-      await setSetting('appearance.highlightInputMode', enabled ? 'true' : 'false')
-      set({ highlightInputMode: enabled })
     })
   },
 

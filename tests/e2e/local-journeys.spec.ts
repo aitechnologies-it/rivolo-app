@@ -1,4 +1,5 @@
 import { devices, test, expect, type Page, type Locator } from 'playwright/test'
+import { hasWorkspaces, openAppearanceSettings, openWorkspaceSettings } from './helpers/settings'
 import { waitForPersistedContent } from './helpers/persisted'
 
 const note = (page: Page) => page.locator('.cm-content[contenteditable="true"]').first()
@@ -13,7 +14,7 @@ async function start(page: Page) {
 async function settings(page: Page) {
   if (mobile(page)) await page.getByRole('button', { name: /^Menu(?:,|$)/ }).click()
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Appearance' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
 }
 
 async function search(page: Page, query: string) {
@@ -83,6 +84,40 @@ test('J1: edit, flush through navigation, reopen, and search literal Unicode tex
   }
 })
 
+test('Find in page highlights and navigates text in the open document', async ({ page, isMobile }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' }))
+  if (isMobile) await page.setViewportSize({ width: 320, height: 650 })
+  await start(page)
+  const text = 'Book the boardroom.\n\nOpen the boardroom.'
+  await note(page).fill(text)
+  await page.keyboard.press('Meta+Shift+f')
+  const find = page.getByRole('searchbox', { name: 'Find in page' })
+  await expect(find).toBeFocused()
+  const highlightedLine = () => page.evaluate(() => {
+    const highlight = CSS.highlights.get('rivolo-page-find')
+    const range = highlight?.values().next().value
+    return range?.startContainer.textContent ?? null
+  })
+
+  await find.fill('absent text')
+  await expect(page.getByRole('search', { name: 'Find in page' }).getByRole('status')).toHaveText('No matches')
+  await find.fill('boardroom')
+  await expect.poll(highlightedLine).toBe('Book the boardroom.')
+  await find.press('Enter')
+  await expect.poll(highlightedLine).toBe('Open the boardroom.')
+  if (isMobile) await page.getByRole('button', { name: 'Previous match' }).tap()
+  else await find.press('Shift+Enter')
+  await expect.poll(highlightedLine).toBe('Book the boardroom.')
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
+
+  if (isMobile) await page.getByRole('button', { name: 'Close find in page' }).tap()
+  else await find.press('Escape')
+  await expect(find).toHaveCount(0)
+  await expect.poll(highlightedLine).toBeNull()
+  await expect(note(page)).toBeFocused()
+  await expect(note(page).locator('.cm-line')).toHaveText(text.split('\n'))
+})
+
 test.describe('narrow desktop editor', () => {
   test.use({
     viewport: { width: 510, height: 940 },
@@ -98,11 +133,22 @@ test.describe('narrow desktop editor', () => {
       `${index + 1}. **Item heading**: ${text}\n   - ${text}`
     ).join('\n'))
     await page.evaluate(() => document.fonts.ready)
-    // CodeMirror renders a window of the note around the viewport.
-    await page.evaluate(() => window.scrollTo({ top: 850, behavior: 'instant' }))
+    // CodeMirror only mounts the lines around the viewport. Use their numbers
+    // to find item 10 across different line heights and starting scroll positions.
+    await expect.poll(() => note(page).evaluate(element => {
+      const lines = [...element.querySelectorAll('.cm-line')]
+      const active = lines.find(line => /^10\. /.test(line.textContent ?? ''))
+      if (active) {
+        active.scrollIntoView({ block: 'center', behavior: 'instant' })
+        return true
+      }
+      const firstNumberedLine = lines.find(line => /^\d+\. /.test(line.textContent ?? ''))
+      const firstNumber = Number.parseInt(firstNumberedLine?.textContent ?? '', 10)
+      window.scrollBy({ top: (firstNumber > 10 ? -1 : 1) * window.innerHeight / 2, behavior: 'instant' })
+      return false
+    }), { intervals: [50, 100, 200] }).toBe(true)
     const activeLine = note(page).locator('.cm-line').filter({ hasText: /^10\. / }).first()
     const previousLine = note(page).locator('.cm-line').filter({ hasText: /^9\. / }).first()
-    await activeLine.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await activeLine.click({ position: { x: 120, y: 9 } })
     await expect.poll(() => previousLine.evaluate(element =>
       Number.parseFloat(getComputedStyle(element).marginLeft)
@@ -142,7 +188,7 @@ test('wrapped nested todo text aligns on a narrow touch layout', async ({ page }
   test.skip(!mobile(page), 'Narrow viewport interaction contract')
   await start(page)
   await settings(page)
-  await page.getByRole('button', { name: 'Advanced', exact: true }).click()
+  await openAppearanceSettings(page)
   await page.getByLabel('Body font', { exact: true }).selectOption('lato')
   await waitForPersistedContent(page, ({ settings: saved }) => saved['appearance.font'] === 'proportional')
   await page.goto('/')
@@ -164,17 +210,15 @@ test('wrapped nested todo text aligns on a narrow touch layout', async ({ page }
 test('J4: appearance changes persist; fonts render; controls and preview stay contained', async ({ page }) => {
   await start(page)
   await settings(page)
-  const openSyncReminder = page.getByRole('button', { name: 'Open Cloud sync is off', exact: true })
-  await expect(openSyncReminder).toBeVisible()
-  const syncScrollPosition = await page.locator('#settings-sync').evaluate(element => {
-    const start = window.scrollY + element.getBoundingClientRect().top - Number.parseFloat(getComputedStyle(element).scrollMarginTop)
-    return Math.max(0, Math.min(start, document.documentElement.scrollHeight - window.innerHeight))
-  })
-  await openSyncReminder.click()
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(syncScrollPosition, 0)
-  await insideViewport(page, page.getByRole('heading', { name: 'Cloud sync', exact: true }))
-  await page.getByRole('button', { name: 'Dismiss Cloud sync is off', exact: true }).click()
-  await page.getByRole('button', { name: 'Advanced', exact: true }).click()
+  const workspaceMode = await hasWorkspaces(page)
+  if (!workspaceMode) {
+    const openSyncReminder = page.getByRole('button', { name: 'Set up cloud sync', exact: true })
+    await expect(openSyncReminder).toBeVisible()
+    await openSyncReminder.click()
+    await insideViewport(page, page.locator('#settings-sync').getByRole('heading', { name: 'Cloud sync' }))
+    await page.getByRole('button', { name: 'Dismiss Saved on this device', exact: true }).click()
+  }
+  await openAppearanceSettings(page)
   await expect(page.getByLabel('Body font', { exact: true })).toHaveValue('iawriter')
   const theme = page.getByRole('group', { name: 'Theme', exact: true })
   await theme.getByRole('button', { name: 'Dark', exact: true }).click()
@@ -187,12 +231,11 @@ test('J4: appearance changes persist; fonts render; controls and preview stay co
     saved['appearance.theme'] === 'dark' &&
     saved['appearance.font'] === 'monospace' &&
     saved['appearance.monospaceFont'] === 'google-sans-code' &&
-    saved['setup.dismissedSync'] === 'true',
+    (workspaceMode || saved['setup.dismissedSync'] === 'true'),
   )
   await page.reload()
-  await expect(page.getByRole('button', { name: "Dismiss AI assistant isn't set up", exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Dismiss Cloud sync is off', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Advanced', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'Dismiss Saved on this device', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Appearance', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByLabel('Body font', { exact: true })).toHaveValue('google-sans-code')
   await expect(theme.getByRole('button', { name: 'Dark', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await page.evaluate(() => document.fonts.ready)
@@ -206,28 +249,27 @@ test('J4: appearance changes persist; fonts render; controls and preview stay co
   const thumb = await theme.locator(':scope > [aria-hidden]').boundingBox()
   expect(thumb!.x).toBeCloseTo(selected!.x, 0)
   expect(thumb!.width).toBeCloseTo(selected!.width, 0)
-  if (mobile(page)) {
-    const preview = page.getByRole('img', { name: 'Rivolo Strong background preview' })
-    await preview.scrollIntoViewIfNeeded()
-    await insideViewport(page, preview)
-    const dimensions = await preview.boundingBox()
-    expect(dimensions!.height).toBeGreaterThan(140)
-    const contentHeight = await sample.evaluate(element => {
-      const container = element.closest('.border-l-2')!
-      const first = container.firstElementChild!.getBoundingClientRect()
-      const last = container.lastElementChild!.getBoundingClientRect()
-      return last.bottom - first.top
-    })
-    // The wallpaper sample has the same typography and wrapping as the visible
-    // font sample, with 12px padding above and below the content.
-    expect(dimensions!.height).toBeCloseTo(contentHeight + 24, 0)
-    const image = preview.locator(':scope > div').last()
-    await expect.poll(() => image.evaluate(element => Number(getComputedStyle(element).opacity))).toBeCloseTo(0.2, 2)
-    expect(await image.evaluate(element => getComputedStyle(element).backgroundAttachment)).toBe('fixed')
-    expect(await image.evaluate(element => getComputedStyle(element).backgroundImage)).toContain('/bg-thoughts.jpg')
-  } else {
-    await expect(page.getByRole('img', { name: 'Rivolo Strong background preview' })).toBeHidden()
-  }
+  // One sample shows both choices at every width: the font sample sits on the
+  // chosen background, framed only by a thin band of it (no second sample).
+  const preview = page.getByRole('img', { name: 'Rivolo Strong background preview' })
+  await preview.scrollIntoViewIfNeeded()
+  await insideViewport(page, preview)
+  const frame = await preview.evaluate(element => element.parentElement!.getBoundingClientRect().toJSON())
+  const backdrop = await preview.boundingBox()
+  // The backdrop fills the frame inside its 1px border.
+  expect(backdrop!.height).toBeCloseTo(frame.height - 2, 0)
+  // The sample's day card is the backdrop's sibling inside the frame.
+  const card = await preview.evaluate(element => {
+    const box = element.nextElementSibling!.getBoundingClientRect()
+    return { top: box.top, bottom: box.bottom, height: box.height }
+  })
+  expect(await preview.evaluate((element, scroller) => element.nextElementSibling!.contains(scroller), await sample.elementHandle())).toBe(true)
+  expect(card.top).toBeGreaterThan(frame.top)
+  expect(card.bottom).toBeLessThan(frame.bottom)
+  expect(frame.height - card.height).toBeLessThanOrEqual(34)
+  await expect.poll(() => preview.evaluate(element => Number(getComputedStyle(element).opacity))).toBeCloseTo(0.2, 2)
+  expect(await preview.evaluate(element => getComputedStyle(element).backgroundAttachment)).toBe('fixed')
+  expect(await preview.evaluate(element => getComputedStyle(element).backgroundImage)).toContain('/bg-thoughts.jpg')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
@@ -270,6 +312,7 @@ test('J3: import, export, malformed import, and reopen preserve actual notes', a
     days.some(({ day_id, content_md }) => day_id === todayDayId && content_md === todayNote),
   )
   await settings(page)
+  if (await hasWorkspaces(page)) await openWorkspaceSettings(page, 'Personal')
   const input = page.locator('input[type="file"]')
   const markdown = '<!-- day:2024-01-03 -->\nJanuary 3\n---\n\nArchive café 100%\n[ ] keep me\n' +
     Array.from({ length: 150 }, (_, index) => `Archive line ${index}\n`).join('')
@@ -333,7 +376,7 @@ test('J3: import, export, malformed import, and reopen preserve actual notes', a
 
 test('J2: search toggles the intended todo occurrence and preserves cancelled/other notes', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'canShare', { value: () => false }))
-  await page.goto('/settings')
+  await page.goto('/settings#settings-data')
   await page.locator('input[type="file"]').setInputFiles({
     name: 'occurrences.md', mimeType: 'text/markdown',
     buffer: Buffer.from('<!-- day:2024-01-03 -->\nJanuary 3\n---\n\n- [ ] tea #café\n- [ ] tea #café\n- [-] cancelled tea #café\n<!-- day:2024-01-02 -->\nJanuary 2\n---\n\n- [ ] other #café\n'),
@@ -352,6 +395,7 @@ test('J2: search toggles the intended todo occurrence and preserves cancelled/ot
   await page.getByRole('button', { name: 'Toggle todo', exact: true }).nth(1).click()
   // Export reads the independent persisted owner after route navigation flushes.
   await settings(page)
+  if (await hasWorkspaces(page)) await openWorkspaceSettings(page, 'Personal')
   await page.reload()
   const pending = page.waitForEvent('download')
   await page.getByRole('button', { name: /^Export .*\.md$/ }).click()

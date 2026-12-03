@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   ANTHROPIC_EFFORT_LEVELS,
   GEMINI_THINKING_LEVELS,
@@ -16,6 +17,15 @@ import {
 } from '../../lib/llm/types'
 import { isProviderReady } from '../../lib/llm/readiness'
 import {
+  AIT_THINKING_LABELS,
+  MAX_AIT_MODEL_ID_LENGTH,
+  describeAitAssistantModel,
+  isValidAitModelId,
+  resolveAitAssistantOptions,
+  supportsAitReasoningEffort,
+  type AitAssistantOptions,
+} from '../../lib/llm/aitAssistantModels'
+import {
   buttonDanger,
   buttonPrimary,
   buttonSecondary,
@@ -27,12 +37,14 @@ import SettingsToggle from './SettingsToggle'
 
 type LlmSectionProps = {
   provider: LlmProviderId
+  aitAssistant?: AitAssistantSettings
   providerSettings: LlmProviderSettings
   llmSecrets: LlmSecrets
   aiLanguage: string
   allowWebSearch: boolean
   settingsError: string | null
   advanced?: boolean
+  groupProviders?: boolean
   onSelectProvider: (provider: LlmProviderId) => void | Promise<void>
   onSaveProviderSettings: (
     provider: LlmProviderId,
@@ -43,6 +55,15 @@ type LlmSectionProps = {
   onFollowLanguage: () => void
   onAiLanguageChange: (value: string) => void
   onAllowWebSearchChange: (enabled: boolean) => void | Promise<void>
+}
+
+type AitAssistantSettings = {
+  defaultModel: string
+  options: AitAssistantOptions
+  ready: boolean
+  active: boolean
+  onSelect: () => Promise<void>
+  onSaveOptions: (update: (current: AitAssistantOptions) => AitAssistantOptions) => Promise<void>
 }
 
 const inputClass =
@@ -64,12 +85,14 @@ type Status = { kind: 'ok' | 'error'; message: string } | null
 
 export default function LlmSection({
   provider,
+  aitAssistant,
   providerSettings,
   llmSecrets,
   aiLanguage,
   allowWebSearch,
   settingsError,
   advanced = false,
+  groupProviders = false,
   onSelectProvider,
   onSaveProviderSettings,
   onSaveProviderKey,
@@ -78,10 +101,11 @@ export default function LlmSection({
   onAiLanguageChange,
   onAllowWebSearchChange,
 }: LlmSectionProps) {
-  const [expanded, setExpanded] = useState<LlmProviderId | null>(null)
+  const [expanded, setExpanded] = useState<LlmProviderId | 'ait-assistant' | null>(null)
   const [customLanguageOpen, setCustomLanguageOpen] = useState(false)
   const [languageDraft, setLanguageDraft] = useState<string | null>(null)
   const [status, setStatus] = useState<Status>(null)
+  const [othersOpen, setOthersOpen] = useState(false)
 
   const showLanguageInput = customLanguageOpen || aiLanguage !== 'follow'
   const languageValue = languageDraft ?? (aiLanguage === 'follow' ? '' : aiLanguage)
@@ -92,39 +116,65 @@ export default function LlmSection({
     setLanguageDraft(null)
   }
 
-  return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
-      <div>
-        <h2 className="text-lg font-bold text-slate-700">AI assistant</h2>
-        <p className="mt-1 text-xs text-slate-500">
-          Requests go only to the active provider. Changes save automatically.
-        </p>
-      </div>
+  const directReady = isProviderReady(provider, providerSettings, llmSecrets)
+  const showManagedFirst = Boolean(aitAssistant && (aitAssistant.active || !directReady))
+  const managedRow = aitAssistant && <AitAssistantRow
+    assistant={aitAssistant}
+    // Alone on screen it needs no check column; with the other rows shown
+    // it keeps one so the provider names line up.
+    alignChecks={!groupProviders || directReady || othersOpen}
+    isOpen={expanded === 'ait-assistant'}
+    onToggle={() => {
+      setExpanded((current) => current === 'ait-assistant' ? null : 'ait-assistant')
+      setStatus(null)
+    }}
+    status={status}
+    setStatus={setStatus}
+  />
+  const renderProvider = (id: LlmProviderId) => (
+    <ProviderRow
+      key={id}
+      id={id}
+      advanced={advanced}
+      isActive={!aitAssistant?.active && id === provider}
+      isOpen={expanded === id}
+      onToggle={() => {
+        setExpanded((current) => (current === id ? null : id))
+        setStatus(null)
+      }}
+      providerSettings={providerSettings}
+      llmSecrets={llmSecrets}
+      allowWebSearch={allowWebSearch}
+      status={status}
+      setStatus={setStatus}
+      onSelectProvider={onSelectProvider}
+      onSaveProviderSettings={onSaveProviderSettings}
+      onSaveProviderKey={onSaveProviderKey}
+      onClearProviderKey={onClearProviderKey}
+      onAllowWebSearchChange={onAllowWebSearchChange}
+    />
+  )
 
-      <div className="mt-4 space-y-2">
-        {LLM_PROVIDER_IDS.map((id) => (
-          <ProviderRow
-            key={id}
-            id={id}
-            advanced={advanced}
-            isActive={id === provider}
-            isOpen={expanded === id}
-            onToggle={() => {
-              setExpanded((current) => (current === id ? null : id))
-              setStatus(null)
-            }}
-            providerSettings={providerSettings}
-            llmSecrets={llmSecrets}
-            allowWebSearch={allowWebSearch}
-            status={status}
-            setStatus={setStatus}
-            onSelectProvider={onSelectProvider}
-            onSaveProviderSettings={onSaveProviderSettings}
-            onSaveProviderKey={onSaveProviderKey}
-            onClearProviderKey={onClearProviderKey}
-            onAllowWebSearchChange={onAllowWebSearchChange}
-          />
-        ))}
+  return (
+    <section className="settings-card">
+      <h2 className="settings-title">{groupProviders ? 'Chat in Rivolo' : 'LLM Provider'}</h2>
+      {groupProviders && <p className="mt-0.5 text-sm text-slate-500">Saved on this device.</p>}
+      <div className="mt-3 space-y-2">
+        {groupProviders ? <>
+          {showManagedFirst ? managedRow : renderProvider(provider)}
+          <details onToggle={(event) => setOthersOpen(event.currentTarget.open)}>
+            <summary className="-mx-2 flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 text-sm font-medium text-[var(--theme-accent-muted-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent-text)]">
+              <span aria-hidden="true">+</span> <span>Other AI providers</span>
+            </summary>
+            <div className="space-y-2">
+              {!showManagedFirst && managedRow}
+              {LLM_PROVIDER_IDS.filter((id) => showManagedFirst || id !== provider).map(renderProvider)}
+            </div>
+          </details>
+        </> : <>
+          {managedRow}
+          {LLM_PROVIDER_IDS.map(renderProvider)}
+        </>}
       </div>
 
       {advanced && (
@@ -154,6 +204,115 @@ export default function LlmSection({
   )
 }
 
+function AitAssistantRow({ assistant, alignChecks, isOpen, onToggle, status, setStatus }: {
+  assistant: AitAssistantSettings
+  alignChecks: boolean
+  isOpen: boolean
+  onToggle: () => void
+  status: Status
+  setStatus: (status: Status) => void
+}) {
+  const { defaultModel, options, ready, active, onSaveOptions, onSelect } = assistant
+  const [modelDraft, setModelDraft] = useState<string | null>(null)
+  const { model, thinking } = resolveAitAssistantOptions(defaultModel, options)
+  const summary = model.efforts.length ? `${model.label} · ${AIT_THINKING_LABELS[thinking]}` : model.label
+  const save = (update: (current: AitAssistantOptions) => AitAssistantOptions) => {
+    setStatus(null)
+    void onSaveOptions(update).catch(() => {
+      setStatus({ kind: 'error', message: 'Could not save your AIT OpenAI settings.' })
+    })
+  }
+  const commitModel = () => {
+    if (modelDraft === null) return
+    const next = modelDraft.trim() || null
+    setModelDraft(null)
+    if (next !== null && !isValidAitModelId(next)) {
+      setStatus({ kind: 'error', message: 'Enter an OpenAI model ID such as gpt-6.1-terra.' })
+      return
+    }
+    if (next === options.model) return
+    const nextModel = describeAitAssistantModel(next ?? defaultModel)
+    save((current) => ({
+      model: next,
+      thinking: supportsAitReasoningEffort(nextModel, current.thinking) ? current.thinking : 'default',
+    }))
+  }
+  const fieldClass = `${inputClass} focus-visible:ring-2 focus-visible:ring-[rgb(var(--theme-accent-rgb)/0.42)]`
+  const selectLabelClass =
+    'relative flex min-w-0 flex-col gap-1 after:pointer-events-none after:absolute after:bottom-5 after:right-4 after:h-2 after:w-2 after:rotate-45 after:border-b after:border-r after:border-current after:text-[var(--theme-text-muted)] after:content-[""]'
+
+  return (
+    <AccordionRow
+      label="AIT OpenAI"
+      summary={ready ? summary : undefined}
+      badgeText={ready ? undefined : 'Sign-in needed'}
+      badgeClass="bg-rose-100 text-rose-700"
+      isActive={alignChecks || active ? active : undefined}
+      isOpen={isOpen}
+      onToggle={() => {
+        if (isOpen) commitModel()
+        onToggle()
+      }}
+      panelId="llm-panel-ait-assistant"
+    >
+      {ready ? <>
+        <div className="grid gap-3 pt-1 sm:grid-cols-2">
+          <label className="flex min-w-0 flex-col gap-1">
+            <span className={fieldLabelClass}>Model ID</span>
+            <input
+              className={fieldClass}
+              type="text"
+              placeholder={defaultModel}
+              value={modelDraft ?? options.model ?? ''}
+              maxLength={MAX_AIT_MODEL_ID_LENGTH}
+              autoCapitalize="none"
+              autoComplete="off"
+              spellCheck={false}
+              enterKeyHint="done"
+              aria-describedby="ait-assistant-model-hint"
+              onChange={(event) => setModelDraft(event.target.value)}
+              onBlur={commitModel}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur()
+              }}
+            />
+          </label>
+          {model.efforts.length > 0 && <label className={selectLabelClass}>
+            <span className={fieldLabelClass}>Thinking</span>
+            <select className={`${fieldClass} appearance-none pr-9`} value={thinking} onChange={(event) => {
+              const next = event.target.value
+              save((current) => {
+                const resolved = resolveAitAssistantOptions(defaultModel, current)
+                return {
+                  ...current,
+                  thinking: supportsAitReasoningEffort(resolved.model, next) ? next : 'default',
+                }
+              })
+            }}>
+              <option value="default">{AIT_THINKING_LABELS.default}</option>
+              {model.efforts.map((effort) => <option key={effort} value={effort}>{AIT_THINKING_LABELS[effort]}</option>)}
+            </select>
+          </label>}
+        </div>
+        <p id="ait-assistant-model-hint" className="text-xs text-[var(--theme-text-muted)]">
+          Leave Model ID blank to use {describeAitAssistantModel(defaultModel).label}. Choices are saved on this browser.
+        </p>
+        {!active && <button
+          type="button"
+          className={`${buttonPrimary} h-11 w-full sm:w-auto`}
+          onClick={() => {
+            setStatus(null)
+            void onSelect().catch(() => setStatus({ kind: 'error', message: 'Could not select AIT OpenAI.' }))
+          }}
+        >Use AIT OpenAI</button>}
+      </> : <Link className="inline-flex min-h-11 items-center text-sm font-medium text-[var(--theme-accent-text)] underline" to="/settings#settings-sync">
+        Connect OneDrive with your AIT work email
+      </Link>}
+      {status && <p role="status" className="text-sm text-[var(--theme-text-soft)]">{status.message}</p>}
+    </AccordionRow>
+  )
+}
+
 type LanguageControlsProps = {
   aiLanguage: string
   showLanguageInput: boolean
@@ -178,7 +337,7 @@ function LanguageControls({
       <SettingRow label="Reply language">
         <SegmentedControl
           label="Reply language"
-          className="w-full sm:w-auto"
+          className="w-full sm:w-auto [&_button]:min-h-11 [&_button]:px-2 sm:[&_button]:px-4"
           options={[
             { value: 'follow', label: 'Match my language' },
             { value: 'custom', label: 'Custom' },
@@ -442,7 +601,7 @@ function ProviderRow({
       label={registry.label}
       badgeText={badge}
       badgeClass={badgeClass}
-      isActive={isActive}
+      isActive={isActive && ready}
       isOpen={isOpen}
       onToggle={onToggle}
       panelId={panelId}

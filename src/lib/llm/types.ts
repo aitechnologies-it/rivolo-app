@@ -1,3 +1,5 @@
+import type { AitReasoningEffort } from './aitAssistantModels'
+
 export const LLM_PROVIDER_IDS = ['gemini', 'anthropic', 'openai', 'openai-compatible'] as const
 
 export type LlmProviderId = (typeof LLM_PROVIDER_IDS)[number]
@@ -10,6 +12,8 @@ export type AnthropicEffort = (typeof ANTHROPIC_EFFORT_LEVELS)[number]
 
 export const OPENAI_REASONING_EFFORTS = ['default', 'minimal', 'low', 'medium', 'high'] as const
 export type OpenAIReasoningEffort = (typeof OPENAI_REASONING_EFFORTS)[number]
+
+const OPENAI_DEFAULT_MODEL = import.meta.env.VITE_OPENAI_DEFAULT_MODEL?.trim() || 'gpt-6.1-terra'
 
 export type GeminiReasoning = { thinkingLevel: GeminiThinkingLevel }
 export type AnthropicReasoning =
@@ -36,6 +40,11 @@ export type LlmProviderSettingsUpdater = (
 export type LlmSecrets = Partial<Record<LlmProviderId, { apiKey?: string }>>
 
 export type ActiveLlmConfig =
+  | {
+      provider: 'ait-assistant'
+      model: string
+      reasoningEffort?: AitReasoningEffort
+    }
   | {
       provider: 'gemini'
       model: string
@@ -86,7 +95,7 @@ export const LLM_PROVIDER_REGISTRY: Record<LlmProviderId, ProviderRegistryEntry>
   },
   openai: {
     label: 'OpenAI',
-    defaultModel: 'gpt-5.4-mini',
+    defaultModel: OPENAI_DEFAULT_MODEL,
     requiresApiKey: true,
     requiresBaseUrl: false,
     webSearch: 'supported',
@@ -107,7 +116,7 @@ export const DEFAULT_LLM_PROVIDER_SETTINGS: LlmProviderSettings = {
     allowThinking: false,
   },
   anthropic: { model: 'claude-sonnet-4-6', reasoning: { mode: 'default' } },
-  openai: { model: 'gpt-5.4-mini', reasoning: { effort: 'default' } },
+  openai: { model: OPENAI_DEFAULT_MODEL, reasoning: { effort: 'default' } },
   'openai-compatible': { model: '', baseUrl: '' },
 }
 
@@ -271,6 +280,7 @@ export const resolveActiveLlmConfig = (
 }
 
 export const validateActiveLlmConfig = (config: ActiveLlmConfig): string | null => {
+  if (config.provider === 'ait-assistant') return config.model ? null : 'AIT OpenAI is unavailable.'
   const registry = LLM_PROVIDER_REGISTRY[config.provider]
   if (!config.model.trim()) {
     return `${registry.label} requires a model ID.`

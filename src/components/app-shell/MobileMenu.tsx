@@ -19,6 +19,7 @@ import { useSettingsStore } from '../../store/useSettingsStore'
 import { useSyncStore } from '../../store/useSyncStore'
 import { useUIStore } from '../../store/useUIStore'
 import SegmentedCapsule from '../SegmentedCapsule'
+import { usePersonalWorkspaceShown, useWorkspaceStore } from '../../lib/workspaceRuntime'
 
 type MobileMenuProps = {
   databaseStale: boolean
@@ -27,6 +28,8 @@ type MobileMenuProps = {
   attentionItems: AttentionItem[]
   onDismissSetupNotice: (noticeId: SetupNoticeId) => void
   onNavigate: () => void
+  // All is read-only: no chat, search or sync controls for a hidden notebook.
+  readOnlyView?: boolean
 }
 
 const MENU_MODES = [
@@ -83,6 +86,7 @@ export default function MobileMenu({
   attentionItems,
   onDismissSetupNotice,
   onNavigate,
+  readOnlyView = false,
 }: MobileMenuProps) {
   const mode = useUIStore((state) => state.mode)
   const chatSending = useUIStore((state) => state.chatSending)
@@ -93,9 +97,15 @@ export default function MobileMenu({
   const themePreference = useSettingsStore((state) => state.themePreference)
   const updateThemePreference = useSettingsStore((state) => state.updateThemePreference)
   const mobileAuthors = useSettingsStore((state) => state.mobileAuthors)
+  const personalShown = usePersonalWorkspaceShown()
+  const allShown = useWorkspaceStore((state) => state.status === 'ready' && state.view === 'all')
   const updateMobileAuthors = useSettingsStore((state) => state.updateMobileAuthors)
   const activeSyncProvider = useSyncStore((state) => state.activeProvider)
   const syncStatus = useSyncStore((state) => state.status)
+  const showAuthorsTile = allShown || (!readOnlyView && !personalShown && (activeSyncProvider === 'onedrive' || syncStatus.daily))
+  const tileColumns = readOnlyView
+    ? (showAuthorsTile ? 'grid-cols-3' : 'grid-cols-2')
+    : (showAuthorsTile ? 'grid-cols-4' : 'grid-cols-3')
   const syncOperation = useSyncStore((state) => state.syncOperation)
   const syncPushBlocked = useSyncStore((state) => state.syncAttention?.blocked ?? false)
   const [online, setOnline] = useState(() => navigator.onLine)
@@ -107,10 +117,14 @@ export default function MobileMenu({
   const sheetRef = useRef<HTMLDivElement | null>(null)
   const menuClosingRef = useRef(false)
 
+  // In All the Sync section is hidden, so its notices are not counted either.
+  const shownAttentionCount = readOnlyView
+    ? attentionItems.filter((item) => item.settingsSectionId !== 'settings-sync').length
+    : attentionItems.length
   const menuStatusId = 'mobile-chat-menu-status'
   const menuStatus = [
-    attentionItems.length > 0
-      ? `${attentionItems.length} ${attentionItems.length === 1 ? 'item needs' : 'items need'} attention`
+    shownAttentionCount > 0
+      ? `${shownAttentionCount} ${shownAttentionCount === 1 ? 'item needs' : 'items need'} attention`
       : '',
     databaseStale ? 'Reload needed' : '',
     syncing ? 'Syncing' : '',
@@ -185,8 +199,8 @@ export default function MobileMenu({
   }, [openMenu])
 
   useEffect(() => {
-    setMenuAttentionCount(attentionItems.length)
-  }, [attentionItems.length, setMenuAttentionCount])
+    setMenuAttentionCount(shownAttentionCount)
+  }, [shownAttentionCount, setMenuAttentionCount])
 
   useEffect(() => () => setMenuAttentionCount(0), [setMenuAttentionCount])
 
@@ -448,12 +462,12 @@ export default function MobileMenu({
         ) : (
           <img src="/menu-lines.svg" alt="" className="h-5 w-5" />
         )}
-        {attentionItems.length > 0 && (
+        {shownAttentionCount > 0 && (
           <span
             aria-hidden="true"
             className="absolute -right-1 -top-1 min-w-5 rounded-full border border-[var(--theme-warning-border)] bg-[var(--theme-warning-soft)] px-1 text-[11px] font-bold text-[var(--theme-warning-text)] shadow-[0_1px_2px_rgb(var(--theme-shadow-color)/0.18)]"
           >
-            {attentionItems.length}
+            {shownAttentionCount}
           </span>
         )}
         {databaseStale && (
@@ -504,7 +518,7 @@ export default function MobileMenu({
               </div>
             )}
 
-            <SegmentedCapsule
+            {!readOnlyView && <SegmentedCapsule
               className="mb-3"
               label="Mode"
               value={mode === 'search' ? 'search' : 'chat'}
@@ -525,10 +539,10 @@ export default function MobileMenu({
                   setChatPanelOpen(true)
                 }
               }}
-            />
+            />}
 
-            <div className={`grid items-start gap-2 py-1 ${activeSyncProvider === 'onedrive' ? 'grid-cols-4' : 'grid-cols-3'}`}>
-              <button
+            <div className={`grid items-start gap-2 py-1 ${tileColumns}`}>
+              {!readOnlyView && <button
                 type="button"
                 className={menuTileClass}
                 aria-label={chatSending ? 'Clear chat (response in progress)' : 'Clear chat'}
@@ -544,8 +558,8 @@ export default function MobileMenu({
                 </span>
                 <span className={menuTileLabelClass}>Clear chat</span>
                 {chatSending && <span className={menuTileMetaClass}>Replying…</span>}
-              </button>
-              {(activeSyncProvider === 'onedrive' || syncStatus.daily) && (
+              </button>}
+              {showAuthorsTile && (
                 <button
                   type="button"
                   className={menuTileClass}
@@ -586,7 +600,7 @@ export default function MobileMenu({
               </Link>
             </div>
 
-            <section aria-labelledby="mobile-menu-sync-title" className="mt-3">
+            {!readOnlyView && <section aria-labelledby="mobile-menu-sync-title" className="mt-3">
               <h2
                 id="mobile-menu-sync-title"
                 className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--theme-text-muted)]"
@@ -618,7 +632,7 @@ export default function MobileMenu({
                   </Link>
                 )
               )}
-            </section>
+            </section>}
           </div>
         </div>,
         document.body,

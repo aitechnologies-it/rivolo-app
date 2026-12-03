@@ -3,6 +3,7 @@ import { SYNC_PROVIDER_IDS, SYNC_PROVIDER_LABELS, type SyncProviderId } from '..
 import { buttonDanger, buttonDangerQuiet, buttonPrimary, buttonSecondary } from '../../lib/ui'
 import AccordionRow from './AccordionRow'
 import AgentAccessPanel, { type AgentAccessPanelProps } from './AgentAccessPanel'
+import DisclosureSummary from './DisclosureSummary'
 
 const OVERWRITE_ARM_TIMEOUT_MS = 4000
 
@@ -19,6 +20,11 @@ export type SyncProviderSummary = {
 }
 
 type SyncSectionProps = {
+  // Inside a workspace row, the provider list renders without its own card.
+  embedded?: boolean
+  recommendedProvider?: SyncProviderId | null
+  setup?: React.ReactNode
+  isTeamWorkspace?: boolean
   activeProvider: SyncProviderId | null
   provider: SyncProviderId
   summaries: Record<SyncProviderId, SyncProviderSummary>
@@ -34,6 +40,8 @@ type SyncSectionProps = {
   onMigrate?: () => Promise<void>
   onMigrateAgent?: () => Promise<void>
   openRequest?: number
+  // The rows to offer; Team's unconnected row offers OneDrive separately.
+  providers?: readonly SyncProviderId[]
   // Progressive disclosure: each force button renders only while its
   // operation is actually blocked, next to the message explaining why.
   showForcePull: boolean
@@ -51,6 +59,8 @@ type SyncSectionProps = {
     statusKnown: boolean
     enabled: boolean
     boundToProvider: boolean
+    hidePanel?: boolean
+    removeActionLabel?: string
   }
 }
 
@@ -63,6 +73,10 @@ const inputClass =
   'min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-base outline-none transition focus:border-slate-400'
 
 export default function SyncSection({
+  embedded = false,
+  recommendedProvider,
+  setup,
+  isTeamWorkspace = false,
   activeProvider,
   provider,
   summaries,
@@ -78,6 +92,7 @@ export default function SyncSection({
   onMigrate,
   onMigrateAgent,
   openRequest = 0,
+  providers = SYNC_PROVIDER_IDS,
   showForcePull,
   showForcePush,
   onProviderChange,
@@ -95,9 +110,12 @@ export default function SyncSection({
   const label = SYNC_PROVIDER_LABELS[provider]
   const isActive = activeProvider === provider
   const targetLabel = provider === 'onedrive' ? 'Shared folder link or OneDrive folder path' : provider === 'dropbox' ? 'Dropbox path' : 'Managed file name'
+  const oneDriveHint = isTeamWorkspace
+    ? 'Team notes sync to the shared folder below. Your Microsoft account needs edit access.'
+    : 'The default folder is /Rivolo. Each Microsoft account needs edit access to shared folders.'
   const targetHint =
     provider === 'onedrive'
-      ? 'Rivolo uses /Rivolo by default, with one Markdown file per day inside year/month folders. An existing Markdown file link is also accepted: Rivolo creates a dedicated folder beside it and splits the notes by day, keeping the original file. Each Microsoft account needs edit access. Share the notebook folder and paste its folder link on each device. Updates from Rivolo appear while the app is open. External edits refresh when you return or pull. Concurrent additions are combined line by line. Authors are stored in each daily file. Offline use is complete after the notebook has finished loading.'
+      ? oneDriveHint
       : provider === 'dropbox'
       ? 'Rivolo reads and writes this Markdown path in Dropbox.'
       : 'Rivolo creates this visible Markdown file in the /rivolo folder in My Drive and tracks it by file ID.'
@@ -151,13 +169,12 @@ export default function SyncSection({
   }
 
   const syncActionsDisabled = syncControlsDisabled || !online || !summary.connected || !isActive
+  // A disconnected provider shows Connect instead of sync actions.
   const disabledReason = !online
     ? "You're offline — sync actions are unavailable."
-    : !summary.connected
-      ? `Connect ${label} to enable sync actions.`
-      : !isActive
-        ? `Activate ${label} to pull or push.`
-        : null
+    : summary.connected && !isActive
+      ? `Activate ${label} to pull or push.`
+      : null
 
   const renderArmedButton = (
     action: ArmableAction,
@@ -175,9 +192,9 @@ export default function SyncSection({
     </button>
   )
 
-  const renderProviderRows = () => (
+  const renderProviderRows = (rows: readonly SyncProviderId[]) => (
     <div className="space-y-2">
-      {SYNC_PROVIDER_IDS.map((id) => {
+      {rows.map((id) => {
         const rowSummary = summaries[id]
         const isSelected = id === provider
         const rowLabel = SYNC_PROVIDER_LABELS[id]
@@ -185,11 +202,13 @@ export default function SyncSection({
           <AccordionRow
             key={id}
             label={rowLabel}
+            summary={recommendedProvider !== undefined && rowSummary.connected && (!isSelected || collapsed) ? `Last sync: ${rowSummary.lastSync}` : undefined}
             badgeText={rowSummary.connected ? 'Connected' : 'Not connected'}
             badgeClass={
               rowSummary.connected ? 'bg-green-200 text-green-800' : 'bg-slate-200 text-slate-600'
             }
-            isActive={activeProvider === id}
+            // No check column at all until a provider is in use, so names align.
+            isActive={activeProvider ? activeProvider === id : undefined}
             isOpen={isSelected && !collapsed}
             onToggle={() => {
               if (id !== provider) {
@@ -209,16 +228,6 @@ export default function SyncSection({
                     <div className="shrink-0">Last sync: {summary.lastSync}</div>
                   </div>
                 )}
-                {advanced && (
-                  <div className="grid gap-2 text-xs text-slate-500 sm:grid-cols-2">
-                    <div className="min-w-0 break-words">{provider === 'onedrive' || daily ? 'Folder' : 'File'}: {summary.target || '—'}</div>
-                    <div className="min-w-0 break-all">Remote version: {summary.remoteVersion}</div>
-                    <div>Local changes: {summary.dirty ? 'Not synced' : 'Synced'}</div>
-                    <div>Network: {online ? 'Online' : 'Offline'}</div>
-                    <div>Tab sync: {syncTabStatus}</div>
-                  </div>
-                )}
-
                 {syncPaused && (
                   <div className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
                     Auto-sync and sync settings are paused here because another Rivolo tab is
@@ -269,7 +278,7 @@ export default function SyncSection({
                     disabled={providerMutationDisabled}
                   >
                     {agentAccess?.enabled
-                      ? `Disable Agent access, then use ${rowLabel}`
+                      ? `${agentAccess.removeActionLabel ?? 'Disable Agent access'}, then use ${rowLabel}`
                       : `Use ${rowLabel} for sync`}
                   </button>
                 )}
@@ -314,13 +323,15 @@ export default function SyncSection({
                           onClick={onSaveTarget}
                         >
                           {agentAccess?.boundToProvider
-                            ? 'Disable Agent access & save'
+                            ? `${agentAccess.removeActionLabel ?? 'Disable Agent access'} & save`
                             : 'Save'}
                         </button>
                       </div>
                     </div>}
 
-                    <div className="flex flex-wrap gap-2">
+                    {/* A disconnected provider offers Connect above; Pull and
+                        Push appear once there is something to sync with. */}
+                    {summary.connected && <div className="flex flex-wrap gap-2">
                       <button
                         className={`${buttonSecondary} min-h-11`}
                         type="button"
@@ -351,8 +362,8 @@ export default function SyncSection({
                           'Confirm force push',
                           () => void onPush(true),
                         )}
-                    </div>
-                    {syncActionsDisabled && disabledReason && (
+                    </div>}
+                    {(summary.connected || !online) && syncActionsDisabled && disabledReason && (
                       <p className="text-xs text-slate-500">{disabledReason}</p>
                     )}
                   </>
@@ -364,11 +375,12 @@ export default function SyncSection({
                     Move Agent access to daily sync
                   </button>
                 )}
-                {agentAccess && summary.connected && isActive && (
+                {agentAccess && !agentAccess.hidePanel && summary.connected && isActive && (
                   <AgentAccessPanel {...agentAccess} provider={provider} advanced={advanced} />
                 )}
 
-                {summary.connected && (
+                {/* An expired sign-in can still be detached from this notebook. */}
+                {(summary.connected || activeProvider === id) && (
                   <button
                     className={`${buttonDangerQuiet} -ml-3 min-h-11 text-left`}
                     type="button"
@@ -376,9 +388,29 @@ export default function SyncSection({
                     disabled={providerMutationDisabled}
                   >
                     {agentAccess?.boundToProvider
-                      ? `Disconnect ${rowLabel} (& disable Agent Access)`
+                      ? agentAccess.removeActionLabel
+                        ? `Disconnect ${rowLabel} (& ${agentAccess.removeActionLabel.toLowerCase()})`
+                        : `Disconnect ${rowLabel} (& disable Agent Access)`
                       : `Disconnect ${rowLabel}`}
                   </button>
+                )}
+
+                {advanced && (
+                  <details className="settings-disclosure">
+                    <DisclosureSummary>Sync details</DisclosureSummary>
+                    <div className="grid gap-2 text-xs text-slate-500 sm:grid-cols-2">
+                      <div className="min-w-0 break-words">{provider === 'onedrive' || daily ? 'Folder' : 'File'}: {summary.target || '—'}</div>
+                      <div className="min-w-0 break-all">Remote version: {summary.remoteVersion}</div>
+                      <div>Local changes: {summary.dirty ? 'Not synced' : 'Synced'}</div>
+                      <div>Network: {online ? 'Online' : 'Offline'}</div>
+                      <div>Tab sync: {syncTabStatus}</div>
+                      {provider === 'onedrive' && (
+                        <p className="sm:col-span-2">
+                          Rivolo stores one Markdown file per day in year and month folders. If you link an existing Markdown file, Rivolo creates a daily folder beside it and keeps the original.
+                        </p>
+                      )}
+                    </div>
+                  </details>
                 )}
 
                 {status && (
@@ -394,16 +426,29 @@ export default function SyncSection({
     </div>
   )
 
-  return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
-      <div>
-        <h2 className="text-lg font-bold text-slate-700">Cloud sync</h2>
-        <p className="mt-1 text-xs text-slate-500">
-          Only the active provider auto-syncs. Connected providers remain available when you switch.
-        </p>
-      </div>
+  const primary = activeProvider ?? recommendedProvider
+  const alternateProviders = providers.filter((id) => id !== primary)
+  const groupedProviderRows = recommendedProvider === undefined ? renderProviderRows(providers) : (
+    <div className="space-y-2">
+      {primary && providers.includes(primary) && renderProviderRows([primary])}
+      {alternateProviders.length > 0 && (
+        <details open={openRequest > 0 && alternateProviders.includes(provider) ? true : undefined}>
+          <summary className="-mx-2 flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 text-sm font-medium text-[var(--theme-accent-muted-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent-text)]">
+            <span aria-hidden="true">+</span> <span>Other cloud providers</span>
+          </summary>
+          {renderProviderRows(alternateProviders)}
+        </details>
+      )}
+    </div>
+  )
 
-      <div className="mt-4">{renderProviderRows()}</div>
+  return embedded ? groupedProviderRows : (
+    <section className="settings-card">
+      <h2 className="settings-title">Cloud sync</h2>
+      <div className="mt-3 space-y-3">
+        {setup}
+        {groupedProviderRows}
+      </div>
     </section>
   )
 }

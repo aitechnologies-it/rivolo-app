@@ -24,7 +24,7 @@ export default function SegmentedControl<T extends string>({
     >
       <div
         aria-hidden
-        className={`absolute inset-y-0.5 left-0.5 rounded-full bg-[var(--theme-surface)] shadow-sm transition-transform ${selectedIndex < 0 ? 'invisible' : ''}`}
+        className={`absolute inset-y-0.5 left-0.5 rounded-full bg-[var(--theme-thumb)] shadow-sm ring-1 ring-inset ring-[var(--theme-border-strong)] transition-transform ${selectedIndex < 0 ? 'invisible' : ''}`}
         style={{
           width: `calc((100% - 4px) / ${options.length})`,
           transform: `translateX(${Math.max(0, selectedIndex) * 100}%)`,
@@ -36,7 +36,7 @@ export default function SegmentedControl<T extends string>({
           type="button"
           aria-label={option.ariaLabel}
           aria-pressed={option.value === value}
-          className={`relative z-10 min-h-7 flex-1 cursor-pointer rounded-full px-4 py-1 text-xs font-semibold whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--theme-accent-rgb)/0.42)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--theme-page)] ${
+          className={`relative z-10 min-h-7 flex-1 cursor-pointer rounded-full px-4 py-1 text-xs font-semibold whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--theme-accent-text)] ${
             option.value === value
               ? 'text-[var(--theme-text)]'
               : 'text-[var(--theme-text-muted)] hover:text-[var(--theme-text)]'

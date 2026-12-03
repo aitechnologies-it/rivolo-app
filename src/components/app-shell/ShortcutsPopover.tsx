@@ -1,3 +1,4 @@
+import { fixedWorkspacesEnabled } from '../../lib/deploymentPolicy'
 import { useEffect, useRef, type RefObject } from 'react'
 import { isApplePlatform } from '../../lib/device'
 
@@ -105,6 +106,17 @@ export default function ShortcutsPopover({
                 </div>
                 <div className="grid grid-cols-[auto_auto_1fr] items-center gap-2 font-semibold">
                   <span className="flex items-center gap-1">
+                    <kbd className="kbd">{primaryModifierLabel}</kbd>
+                    <span className="text-slate-400">+</span>
+                    <kbd className="kbd">Shift</kbd>
+                    <span className="text-slate-400">+</span>
+                    <kbd className="kbd">F</kbd>
+                  </span>
+                  <span className="text-slate-400">-&gt;</span>
+                  <span>Find in page</span>
+                </div>
+                <div className="grid grid-cols-[auto_auto_1fr] items-center gap-2 font-semibold">
+                  <span className="flex items-center gap-1">
                     <kbd className="kbd">↓</kbd>
                   </span>
                   <span className="text-slate-400">-&gt;</span>
@@ -143,22 +155,24 @@ export default function ShortcutsPopover({
                   <span className="flex items-center gap-1">
                     <kbd className="kbd">{primaryModifierLabel}</kbd>
                     <span className="text-slate-400">+</span>
-                    <kbd className="kbd">Shift</kbd>
-                    <span className="text-slate-400">+</span>
-                    <kbd className="kbd">S</kbd>
-                  </span>
-                  <span className="text-slate-400">-&gt;</span>
-                  <span>Show/hide chat</span>
-                </div>
-                <div className="grid grid-cols-[auto_auto_1fr] items-center gap-2 font-semibold">
-                  <span className="flex items-center gap-1">
-                    <kbd className="kbd">{primaryModifierLabel}</kbd>
-                    <span className="text-slate-400">+</span>
                     <kbd className="kbd">S</kbd>
                   </span>
                   <span className="text-slate-400">-&gt;</span>
                   <span>Sync push</span>
                 </div>
+                {fixedWorkspacesEnabled() && (
+                  <div className="grid grid-cols-[auto_auto_1fr] items-center gap-2 font-semibold">
+                    <span className="flex items-center gap-1">
+                      <kbd className="kbd">{primaryModifierLabel}</kbd>
+                      <span className="text-slate-400">+</span>
+                      <kbd className="kbd">Shift</kbd>
+                      <span className="text-slate-400">+</span>
+                      <kbd className="kbd">S</kbd>
+                    </span>
+                    <span className="text-slate-400">-&gt;</span>
+                    <span>Switch workspace, then P, T or A</span>
+                  </div>
+                )}
               </div>
             </div>
             <div className="space-y-2">

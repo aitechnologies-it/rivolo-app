@@ -50,7 +50,29 @@ npm run preview
 
 Rivolo’s core is a simple, local-first daily stream. This fork aims to support a growing team at AI Technologies while remaining comfortable for personal notes. Rivolo and AIT share the same core experience, with subtle branding differences. Identity controls presentation; collaboration comes from explicit features. Future changes should keep everyday writing easy as more coworkers participate.
 
-Settings → Appearance → App identity switches between Rivolo and Rivolo x AIT. The choice stays on the current device and web address; it does not change notes or sync settings. The company domain, `rivolo.aitlab.it`, defaults to AIT, while `rivolo.app` defaults to Rivolo.
+Settings → Appearance → App icon switches between Rivolo and Rivolo x AIT. It sets the installed icon, name, favicon and manifest. The choice stays on the current device and web address; it does not change notes or sync settings. The company domain, `rivolo.aitlab.it`, defaults to AIT, while `rivolo.app` defaults to Rivolo.
+
+In the AIT build, the in-app branding follows the open workspace instead: Personal shows the Rivolo wordmark, and Team shows Rivolo × AIT with the AIT artwork on its badge. Team notes are shared, so a Team notebook connects to its cloud folder before anyone writes in it.
+
+### AIT OpenAI
+
+In Cloudflare Workers & Pages, open the `rivolo-app` Pages project and go to **Settings → Variables and Secrets**. Configure these values for Preview first, then for Production when promoting the feature.
+
+| Setting | Value |
+| --- | --- |
+| `AIT_OPENAI_API_KEY` | An encrypted secret containing the OpenAI project key. Use separate keys for Preview and Production. |
+| `AIT_ASSISTANT_EMAIL_DOMAIN` | The company email domain. The checked-in Pages configuration sets `aitechnologies.it` for Preview and Production. |
+| `AIT_OPENAI_MODEL` | The default managed model. The checked-in Pages configuration sets `gpt-6.1-terra`. |
+
+Apply migration `0007_ait_assistant_usage.sql` to the environment’s `MCP_DB` before enabling the secret. For the Preview database, run the following command.
+
+```bash
+npx wrangler d1 migrations apply MCP_DB --remote --config wrangler.mcp.toml --env dev
+```
+
+Open the corresponding AIT domain and connect OneDrive with your `@aitechnologies.it` Microsoft work account. Microsoft Graph checks the account email and confirms that the Microsoft tenant has verified the domain. Rivolo selects **AIT OpenAI** automatically if you have no active custom provider. In **Settings → LLM Provider**, you can enter any Responses API model ID available to the AIT OpenAI project. Leave the field blank to use the deployment default.
+
+When you ask AIT OpenAI, the browser sends the prompt and relevant context from the open notebook to a same-origin Pages Function, which forwards it to OpenAI. Personal prompts require a first-use confirmation on that browser. The service uses a 15-minute encrypted HttpOnly session and rechecks the verified Microsoft identity when renewing it. It enforces a UTC daily limit of 50 requests per person and 500 per deployment. D1 stores usage counters and active request leases. The route requests `store: false` from OpenAI and sends `Cache-Control: no-store` to the browser. Direct AI providers continue to send requests from the browser using their own credentials.
 
 This fork’s `.env.production` defaults production builds to AIT, so the initial HTML contains the company title, manifest, and home-screen icon before JavaScript runs. An explicit `VITE_APP_IDENTITY=rivolo` in the build environment produces a Rivolo build. To preview the company build locally:
 
@@ -59,7 +81,7 @@ npm run build
 npm run preview
 ```
 
-Choose the identity before adding the app to the home screen. Browsers may keep an already installed icon or name until the app is added again. Each identity has its own manifest and icons, with a shared app ID on the same web address. The personal and company domains have separate browser storage.
+Choose the app icon before adding the app to the home screen. Browsers may keep an already installed icon or name until the app is added again. Each identity has its own manifest and icons, with a shared app ID on the same web address. The personal and company domains have separate browser storage.
 
 The installation URLs use `?identity=ait` or `?identity=rivolo`. They seed the identity in fresh browser storage; an Appearance preference already saved on that origin takes precedence.
 
@@ -212,6 +234,15 @@ domain available until any local-only notes have been exported or synced.
 The MCP branch preview uses `https://mcp-dev.aitlab.it/mcp` and the separate
 `rivolo-mcp-dev` D1 database. Pages selects `[env.preview]`; Worker commands
 must include `--env dev`. Production keeps its own database and secrets.
+
+When rolling out schema and Worker changes such as two-workspace Agent access
+(`migrations/0008_mcp_workspace_connections.sql`), follow this order in `dev`
+first and then in production so existing single-profile tokens and OAuth grants
+stay usable throughout the deploy:
+
+1. Apply pending D1 migrations (`migrations/0001` through `0008`).
+2. Deploy the compatible MCP Worker (`wrangler.mcp.toml`).
+3. Deploy Cloudflare Pages with the updated Settings UI.
 
 ```bash
 npx wrangler d1 migrations apply MCP_DB --remote --config wrangler.mcp.toml --env dev
