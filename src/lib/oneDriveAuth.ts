@@ -1,3 +1,4 @@
+import { redirectToProviderSignIn } from './providerSignInRedirect'
 import { getOneDriveState, updateOneDriveState } from './oneDriveState'
 import { createAuthorizedFetch, parseApiError } from './syncAuth'
 import { lazy } from './lazy'
@@ -121,7 +122,7 @@ const startAuth = async (workspaceId?: string, beforeRedirect?: (state: string) 
     state,
   })
 
-  window.location.assign(`${ONEDRIVE_AUTH}?${params.toString()}`)
+  await redirectToProviderSignIn(`${ONEDRIVE_AUTH}?${params.toString()}`)
 }
 
 // `alsoConnect` names further workspaces that receive the same sign-in.

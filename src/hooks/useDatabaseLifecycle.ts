@@ -5,7 +5,7 @@ import {
   listWorkspaceDatabaseRuntimes,
   warmDatabaseForVisiblePage,
 } from '../lib/db'
-import { claimPrimaryTabForSync, releasePrimaryTabForPageHide } from '../lib/tabSyncCoordinator'
+import { claimPrimaryTabForSync, releasePrimaryTab } from '../lib/tabSyncCoordinator'
 
 const reportLifecycleFailure = (event: string, error: unknown) => {
   console.error(`[DB] lifecycle ${event} failed`, { error })
@@ -59,7 +59,7 @@ export const useDatabaseLifecycle = () => {
       } catch (error) {
         reportLifecycleFailure('pagehide checkpoint', error)
       } finally {
-        releasePrimaryTabForPageHide()
+        releasePrimaryTab()
       }
     }
 
