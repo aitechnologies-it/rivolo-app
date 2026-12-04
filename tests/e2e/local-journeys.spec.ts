@@ -360,11 +360,16 @@ test('Scroll to Today stays reachable in the timeline and mobile search', async 
 
   const returnToToday = page.getByRole('button', { name: 'Scroll to Today', exact: true })
   const checkReturnGeometry = async () => {
-    await expect.poll(() => todayCard.evaluate(element => {
-      // The timeline can grow as its notes come into view.
-      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })
-      return element.getBoundingClientRect().bottom <= 0
-    })).toBe(true)
+    await expect.poll(async () => {
+      // Workspace scroll restoration and editor mounting can still move the
+      // page after Today first leaves the viewport.
+      await page.evaluate(() => window.scrollTo({
+        top: document.documentElement.scrollHeight,
+        behavior: 'instant',
+      }))
+      return returnToToday.isVisible()
+    }, { message: 'Scroll to Today appears after scrolling away from the Today card' }).toBe(true)
+    await expect(todayCard).not.toBeInViewport()
     await insideViewport(page, returnToToday, mobile(page) ? 44 : 40)
     const button = await returnToToday.boundingBox()
     const icon = await returnToToday.locator('img').boundingBox()

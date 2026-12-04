@@ -19,6 +19,8 @@ The new legacy workspace journey owns upgrade of an installed notebook with a na
 
 On local WebKit, both the extracted scroll test and the migration test passed on the intended build. Inverting the launcher's visibility and assigning a populated notebook to Personal made the corresponding tests fail. Both source files were restored before running the full suite.
 
+The first AIT PR run showed the Today card briefly leave the viewport, then captured the page back at the top with the launcher absent. The scroll test now waits for the launcher while scrolling, then checks the position and tap target. A temporary WebKit probe that restored the old scroll position immediately after the first jump reproduced the old failure and passed with the new wait. MCP passed in the same CI job after Playwright reported the failure.
+
 ```sh
 npm run test:e2e:built -- tests/e2e/legacy-workspace.spec.ts tests/e2e/onedrive-agent-access.spec.ts tests/e2e/workspace-switch.spec.ts
 ```
