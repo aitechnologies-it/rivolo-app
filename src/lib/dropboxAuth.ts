@@ -1,3 +1,4 @@
+import { redirectToProviderSignIn } from './providerSignInRedirect'
 import { getDropboxState, updateDropboxState } from './dropboxState'
 import { createAuthorizedFetch, parseApiError } from './syncAuth'
 import { lazy } from './lazy'
@@ -112,7 +113,7 @@ const startAuth = async (workspaceId?: string) => {
     state,
   })
 
-  window.location.assign(`${DROPBOX_AUTH}?${params.toString()}`)
+  await redirectToProviderSignIn(`${DROPBOX_AUTH}?${params.toString()}`)
 }
 
 const exchangeAuthorizationCode = async (code: string, codeVerifier: string, workspaceId?: string) => {

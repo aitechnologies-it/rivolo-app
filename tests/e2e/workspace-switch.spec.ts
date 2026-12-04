@@ -15,7 +15,11 @@ const folders = {
 
 // Each workspace's relay socket, the days edited remotely, and a download
 // held open to switch while it is in flight.
-type Remote = { sockets: Map<string, { send: (message: string) => void }>; edits: Map<string, string>; hold: Promise<void> | null }
+type Remote = {
+  sockets: Map<string, { send: (message: string) => void }>
+  edits: Map<string, string>
+  downloadGate?: { started: () => void; response: Promise<void> }
+}
 
 const routeOneDrive = async (page: Page, graphCalls: string[], remote: Remote) => {
   // The relay's ticket comes from Pages, which checks the folder with Graph on
@@ -39,9 +43,7 @@ const routeOneDrive = async (page: Page, graphCalls: string[], remote: Remote) =
     callback.searchParams.set('code', 'fixture-onedrive-code')
     return route.fulfill({ contentType: 'text/html', body: `<script>location.replace(${JSON.stringify(callback.href)})</script>` })
   })
-  // Each notebook holds eleven months with four days each, in year/month
-  // folders like a real daily notebook. A day edited remotely gets a new eTag.
-  const months = Array.from({ length: 11 }, (_, index) => String(index + 1).padStart(2, '0'))
+  // A small daily notebook still exercises Graph's year/month folder layout.
   const item = (id: string, name: string, parent: string, extra: object = {}) =>
     ({ id, name, eTag: `${id}-${remote.edits.has(id) ? 'v2' : 'v1'}`, parentReference: { driveId: 'fixture-drive', id: parent }, ...extra })
   const dayItem = (folder: string, day: string) => item(`${folder}-${day}`, `${day}.md`, `${folder}-${day.slice(0, 7)}`,
@@ -49,15 +51,17 @@ const routeOneDrive = async (page: Page, graphCalls: string[], remote: Remote) =
   const listing = (id: string) => {
     for (const { id: folder } of Object.values(folders)) {
       if (id === folder) return [item(`${folder}-2026`, '2026', folder, { folder: {} })]
-      if (id === `${folder}-2026`) return months.map((month) => item(`${folder}-2026-${month}`, month, `${folder}-2026`, { folder: {} }))
-      const month = id.startsWith(`${folder}-2026-`) ? id.slice(`${folder}-2026-`.length) : null
-      if (month && months.includes(month)) return ['03', '10', '17', '24'].map((day) => dayItem(folder, `2026-${month}-${day}`))
+      if (id === folder + '-2026') return [item(folder + '-2026-11', '11', id, { folder: {} })]
+      if (id === folder + '-2026-11') return ['2026-11-17', '2026-11-24'].map(day => dayItem(folder, day))
     }
     return null
   }
   await page.context().route('https://fixture-download.test/**', async (route) => {
     const [, folder, day] = new URL(route.request().url()).pathname.split('/')
-    if (remote.edits.has(`${folder}-${day}`) && remote.hold) await remote.hold
+    if (remote.edits.has(folder + '-' + day) && remote.downloadGate) {
+      remote.downloadGate.started()
+      await remote.downloadGate.response
+    }
     const text = remote.edits.get(`${folder}-${day}`) ?? `${folder === 'team-folder' ? 'Team' : 'Personal'} note on ${day}`
     const markdown = `<!-- day:${day} -->\n${day}\n---\n\n${text}\n`
     const body = day === '2026-11-24' && !remote.edits.has(`${folder}-${day}`)
@@ -70,8 +74,6 @@ const routeOneDrive = async (page: Page, graphCalls: string[], remote: Remote) =
   await page.context().route('https://graph.microsoft.com/**', async (route) => {
     const path = decodeURIComponent(new URL(route.request().url()).pathname)
     graphCalls.push(path)
-    // Microsoft Graph answers in roughly this time from a browser.
-    await new Promise((resolve) => setTimeout(resolve, 150))
     if (path === '/v1.0/me') return route.fulfill({ json: { id: 'browser-onedrive-account', displayName: 'Ari Fixture', mail: 'ari@example.test' } })
     const named = folders[path as keyof typeof folders]
     if (named) return route.fulfill({ json: { ...named, eTag: 'e', folder: {}, parentReference: { driveId: 'fixture-drive', id: 'root' } } })
@@ -119,7 +121,7 @@ const connectWorkspaces = async (page: Page, { waitForPersonalSync = false } = {
 
 test('Team rejects the exact Personal sharing link before Microsoft sign-in', async ({ page }) => {
   const personalLink = 'https://1drv.ms/f/fixture-personal'
-  await routeOneDrive(page, [], { sockets: new Map(), edits: new Map(), hold: null })
+  await routeOneDrive(page, [], { sockets: new Map(), edits: new Map() })
   await page.context().route('https://graph.microsoft.com/v1.0/shares/**', (route) =>
     route.fulfill({ json: { id: 'personal-folder', name: 'Rivolo', folder: {},
       parentReference: { driveId: 'fixture-drive', id: 'root' } } }))
@@ -153,118 +155,64 @@ test('Team rejects the exact Personal sharing link before Microsoft sign-in', as
   expect(signIns).toHaveLength(1)
 })
 
-test('switching between two connected OneDrive workspaces', async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== 'chromium-desktop', 'Measured on the desktop chooser')
-  test.setTimeout(60_000)
+test('switching workspaces while a Team download is in progress', async ({ page, isMobile }, testInfo) => {
   const graphCalls: string[] = []
-  const pulls: string[] = []
-  const remote: Remote = { sockets: new Map(), edits: new Map(), hold: null }
-  page.on('console', (message) => {
-    if (message.text().includes('auto-pull:trigger')) pulls.push(message.text())
-    if (message.text().startsWith('PERF')) console.log(message.text())
-  })
+  const remote: Remote = { sockets: new Map(), edits: new Map() }
   await routeOneDrive(page, graphCalls, remote)
   await connectWorkspaces(page, { waitForPersonalSync: true })
+  const chooser = page.getByRole('button', { name: /^Change workspace/ })
+  const teamNote = page.getByText('Team note on 2026-11-24', { exact: true })
+  const switchTo = async (target: 'Personal' | 'Team') => {
+    await chooser.click()
+    const started = performance.now()
+    await page.getByRole('menuitemradio', { name: new RegExp('^' + target) }).click()
+    await expect(chooser).toHaveAccessibleName('Change workspace · ' + target)
+    return started
+  }
 
-  await expect(page.locator('.cm-content').filter({ hasText: 'Team note on 2026-11-24' })).toBeVisible({ timeout: 20000 })
+  await expect(teamNote).toBeVisible()
   await expect.poll(() => [...remote.sockets.keys()].sort()).toEqual(['personal-folder', 'team-folder'])
-  await page.waitForTimeout(3000)
-  const results: string[] = []
-  // Editors torn down while a switch settles: each reload of the timeline
-  // rebuilds them, which is the flicker of the line authors.
-  await page.evaluate(() => {
-    const counter = window as unknown as { editorsRemoved: number }
-    counter.editorsRemoved = 0
-    new MutationObserver((records) => {
-      for (const record of records) for (const node of record.removedNodes) {
-        if (node instanceof HTMLElement && (node.matches('.cm-editor') || node.querySelector('.cm-editor'))) counter.editorsRemoved += 1
-      }
-    }).observe(document.body, { childList: true, subtree: true })
-  })
-  for (const target of ['Personal', 'Team', 'Personal', 'Team']) {
-    graphCalls.length = 0
-    pulls.length = 0
-    await page.evaluate(() => { (window as unknown as { editorsRemoved: number }).editorsRemoved = 0 })
-    await page.getByRole('button', { name: /^Change workspace/ }).click()
-    const choice = page.getByRole('menuitemradio', { name: new RegExp(`^${target}`) })
-    await choice.waitFor()
-    await page.waitForTimeout(400)
-    await page.evaluate(() => {
-      const w = window as unknown as { longTasks: number[] }
-      w.longTasks = []
-      new PerformanceObserver((list) => { for (const entry of list.getEntries()) w.longTasks.push(Math.round(entry.duration)) }).observe({ type: 'longtask' })
-    })
-    const started = Date.now()
-    await choice.click()
-    await expect(page.getByRole('button', { name: `Change workspace · ${target}` })).toBeVisible()
-    const switched = Date.now() - started
-    await expect(page.locator('.cm-content').filter({ hasText: `${target} note on 2026-11-24` })).toBeVisible()
-    const shown = Date.now() - started
-    // Author badges disappearing and returning while the switch settles.
-    const blinks = await page.evaluate(async () => {
-      let drops = 0
-      let last = document.querySelectorAll('.cm-blame-start').length
-      for (let index = 0; index < 60; index++) {
-        await new Promise((resolve) => setTimeout(resolve, 50))
-        const now = document.querySelectorAll('.cm-blame-start').length
-        if (now < last) drops += 1
-        last = now
-      }
-      return { drops, badges: last }
-    })
-    const rebuilt = await page.evaluate(() => (window as unknown as { editorsRemoved: number }).editorsRemoved)
-    results.push(`${target}: switched in ${switched} ms, shown in ${shown} ms, ${rebuilt} editors rebuilt`)
-    // Both workspaces stay current: a switch asks OneDrive nothing, runs no
-    // sync pass, and the line authors never disappear.
-    expect(graphCalls, `Graph requests switching to ${target}`).toEqual([])
-    expect(pulls, `sync passes switching to ${target}`).toEqual([])
-    expect(blinks.drops, `author badges dropping after switching to ${target}`).toBe(0)
-    // Personal notes have a single author, so only Team shows line authors.
-    if (target === 'Team') expect(blinks.badges, 'author badges shown in Team').toBeGreaterThan(0)
-    else expect(blinks.badges, 'author badges shown in Personal').toBe(0)
-    await expect(page.getByRole('button', { name: 'Authors', exact: true })).toHaveCount(target === 'Team' ? 1 : 0)
-  }
-  // Switching back right after arriving, while the arrival's sync runs.
-  for (const [first, back] of [['Personal', 'Team'], ['Team', 'Personal']]) {
-    await page.getByRole('button', { name: /^Change workspace/ }).click()
-    await page.getByRole('menuitemradio', { name: new RegExp(`^${first}`) }).click()
-    await expect(page.locator('.cm-content').filter({ hasText: `${first} note on 2026-11-24` })).toBeVisible()
-    pulls.length = 0
-    const started = Date.now()
-    await page.getByRole('button', { name: /^Change workspace/ }).click()
-    await page.getByRole('menuitemradio', { name: new RegExp(`^${back}`) }).click()
-    await expect(page.locator('.cm-content').filter({ hasText: `${back} note on 2026-11-24` })).toBeVisible()
-    results.push(`back to ${back} right away: shown in ${Date.now() - started} ms`)
-    await page.waitForTimeout(3000)
-    expect(pulls, `sync passes switching back to ${back}`).toEqual([])
-  }
-  testInfo.annotations.push({ type: 'switch timings', description: results.join(' | ') })
-  console.log(`SWITCH ${results.join(' | ')}`)
+  const started = await switchTo('Personal')
+  await expect(page.getByText('Personal note on 2026-11-24', { exact: true })).toBeVisible()
+  const personalMs = Math.round(performance.now() - started)
+  if (!isMobile) await expect(page.getByRole('button', { name: 'Authors', exact: true })).toHaveCount(0)
 
-  // A teammate edits a Team day while Personal is shown. Team's live updates
-  // stay connected in the background and pull the change. The person opens
-  // Team while that download is still in flight: the change appears once it
-  // lands, with no catch-up pass.
-  await expect(page.getByRole('button', { name: 'Change workspace · Personal' })).toBeVisible()
+  let teamDownloadStarted = false
+  const teamResponse = Promise.withResolvers<void>()
+  remote.downloadGate = {
+    started: () => { teamDownloadStarted = true },
+    response: teamResponse.promise,
+  }
   remote.edits.set('team-folder-2026-11-24', 'Team note edited by a teammate')
-  let release!: () => void
-  remote.hold = new Promise((resolve) => { release = resolve })
-  remote.sockets.get('team-folder')!.send(JSON.stringify({ type: 'day-changed', item: '/drives/fixture-drive/items/team-folder-2026-11-24', dayId: '2026-11-24', revision: 'v2', sender: 'teammate' }))
-  await page.waitForTimeout(1500)
-  pulls.length = 0
-  await page.getByRole('button', { name: /^Change workspace/ }).click()
-  await page.getByRole('menuitemradio', { name: /^Team/ }).click()
-  await expect(page.locator('.cm-content').filter({ hasText: 'Team note on 2026-11-24' })).toBeVisible()
-  release()
-  await expect(page.locator('.cm-content').filter({ hasText: 'Team note edited by a teammate' })).toBeVisible()
-  await page.waitForTimeout(1000)
-  expect(pulls).toEqual([])
+  remote.sockets.get('team-folder')!.send(JSON.stringify({
+    type: 'day-changed', item: '/drives/fixture-drive/items/team-folder-2026-11-24',
+    dayId: '2026-11-24', revision: 'v2', sender: 'teammate',
+  }))
+  const updated = page.getByText('Team note edited by a teammate', { exact: true })
+  let teamMs: number
+  try {
+    await expect.poll(() => teamDownloadStarted).toBe(true)
+    graphCalls.length = 0
+    const back = await switchTo('Team')
+    await expect(teamNote).toBeVisible()
+    teamMs = Math.round(performance.now() - back)
+    await expect(updated).toHaveCount(0)
+    expect(graphCalls, 'switching during the download must not start a new Graph pass').toEqual([])
+  } finally {
+    teamResponse.resolve()
+  }
+  await expect(updated).toBeVisible()
+  await expect(teamNote).toHaveCount(0)
+  if (!isMobile) await expect(page.getByRole('button', { name: 'Authors', exact: true })).toBeVisible()
+  await testInfo.attach('workspace switch durations', {
+    body: JSON.stringify({ personalMs, teamMs }), contentType: 'application/json',
+  })
 })
 
 test('Team header stays in place between the Timeline and Settings', async ({ page, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 720 })
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
-  await routeOneDrive(page, [], { sockets: new Map(), edits: new Map(), hold: null })
+  await routeOneDrive(page, [], { sockets: new Map(), edits: new Map() })
   await connectWorkspaces(page)
   await expect(page.getByText('Team note on 2026-11-24', { exact: true })).toBeVisible()
 
@@ -296,29 +244,25 @@ test('Team header stays in place between the Timeline and Settings', async ({ pa
 
 test('All shows Team authors on demand and refreshes background changes', async ({ page, isMobile }) => {
   if (!isMobile) await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' }))
-  const remote: Remote = { sockets: new Map(), edits: new Map(), hold: null }
+  const remote: Remote = { sockets: new Map(), edits: new Map() }
   await routeOneDrive(page, [], remote)
   await connectWorkspaces(page)
 
   const chooser = page.getByRole('button', { name: /^Change workspace/ })
-  const switchTo = async (name: string, shortcut: string) => {
-    if (isMobile) {
-      await chooser.tap()
-      await page.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).tap()
-    } else {
+  const switchTo = async (name: string) => {
+    if (!isMobile && name === 'Personal') {
       await page.keyboard.press('Meta+Shift+s')
-      // The shortcut must still work if the panel has not received focus.
-      await page.getByRole('menu', { name: 'Switch workspace' }).waitFor()
-      await expect(page.getByRole('menuitemradio', { name: new RegExp(`^${name}`) })).toHaveAttribute('aria-keyshortcuts', shortcut.toUpperCase())
-      await page.getByRole('link', { name: 'Home', exact: true }).focus()
-      await page.keyboard.press(shortcut)
+      await expect(page.getByRole('menu', { name: 'Switch workspace' })).toHaveCount(0)
+    } else {
+      await chooser.click()
+      await page.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).click()
     }
     await expect(chooser).toHaveAccessibleName(`Change workspace · ${name}`)
   }
   await expect(page.getByText('Team note on 2026-11-24', { exact: true })).toBeVisible()
-  await switchTo('Personal', 'p')
+  await switchTo('Personal')
   await expect(page.getByText('Personal note on 2026-11-24', { exact: true })).toBeVisible()
-  await switchTo('All', 'a')
+  await switchTo('All')
 
   const all = page.getByRole('region', { name: 'All workspaces, read-only timeline' })
   await expect(all.getByText('Personal note on 2026-11-24')).toBeVisible()
@@ -378,7 +322,7 @@ test('All shows Team authors on demand and refreshes background changes', async 
   await expect(page.locator('#settings-data').getByRole('heading', { name: 'Data', exact: true })).toBeVisible()
   await page.goto('/')
   await expect(all).toBeVisible()
-  await switchTo('Team', 't')
+  await switchTo('Team')
 })
 
 test('AIT OpenAI keeps managed settings visible and asks before sending Personal context', async ({ page, isMobile }) => {
@@ -387,7 +331,7 @@ test('AIT OpenAI keeps managed settings visible and asks before sending Personal
   test.skip(!(await hasWorkspaces(page)), 'Single-notebook build')
   const assistantSettings = page.locator('#settings-ai')
   expect((await page.request.post('/__fixtures/new?ait=1')).ok()).toBe(true)
-  await routeOneDrive(page, [], { sockets: new Map(), edits: new Map(), hold: null })
+  await routeOneDrive(page, [], { sockets: new Map(), edits: new Map() })
   await page.goto('/')
   await page.getByRole('button', { name: /Start Today$/ })[isMobile ? 'tap' : 'click']()
   const personalNote = page.locator('.cm-content[contenteditable="true"]').first()

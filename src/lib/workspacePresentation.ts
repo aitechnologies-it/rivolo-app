@@ -1,10 +1,10 @@
 import { isApplePlatform, isPrimaryModifierPressed } from './device'
 import type { PersonalColor, WorkspaceRole, WorkspaceView } from './workspaceRuntime'
 
-export const WORKSPACE_LABELS: Record<WorkspaceView, { name: string; detail: string; shortcut: string }> = {
-  personal: { name: 'Personal', detail: 'Your notes', shortcut: 'P' },
-  team: { name: 'Team', detail: 'Shared with your team', shortcut: 'T' },
-  all: { name: 'All', detail: 'Both workspaces · read-only', shortcut: 'A' },
+export const WORKSPACE_LABELS: Record<WorkspaceView, { name: string; detail: string }> = {
+  personal: { name: 'Personal', detail: 'Your notes' },
+  team: { name: 'Team', detail: 'Shared with your team' },
+  all: { name: 'All', detail: 'Both workspaces · read-only' },
 }
 
 export const workspaceTone = (view: WorkspaceView, personalColor: PersonalColor) =>

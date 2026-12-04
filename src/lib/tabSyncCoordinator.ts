@@ -206,7 +206,7 @@ export const claimPrimaryTab = () => {
   return claimed
 }
 
-export const releasePrimaryTabForPageHide = () => {
+export const releasePrimaryTab = () => {
   const storage = getStorage()
   if (!storage || readLease()?.ownerId !== TAB_ID) return
   try {

@@ -170,7 +170,7 @@ export default function ShortcutsPopover({
                       <kbd className="kbd">S</kbd>
                     </span>
                     <span className="text-slate-400">-&gt;</span>
-                    <span>Switch workspace, then P, T or A</span>
+                    <span>Switch between Personal and Team</span>
                   </div>
                 )}
               </div>

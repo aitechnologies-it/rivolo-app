@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useWorkspaceStore, type WorkspaceView } from '../../lib/workspaceRuntime'
 import WorkspaceChooser from './WorkspaceChooser'
@@ -26,23 +26,14 @@ afterEach(() => {
 
 const shortcut = { key: 'S', ctrlKey: true, shiftKey: true }
 
-it('opens from the shortcut on the current workspace and chooses by letter', async () => {
+it('switches directly between Personal and Team without opening the menu', async () => {
   render(<WorkspaceChooser narrow={false} shortcutEnabled />)
-  const trigger = screen.getByRole('button', { name: 'Change workspace · Personal' })
-
-  act(() => { fireEvent.keyDown(window, shortcut) })
-  const personal = await screen.findByRole('menuitemradio', { name: /Personal/ })
-  await waitFor(() => expect(personal).toHaveFocus())
-  expect(personal).toHaveAttribute('aria-checked', 'true')
-  expect(trigger).toHaveAttribute('aria-expanded', 'true')
-
-  fireEvent.keyDown(personal, { key: '2' })
-  expect(selectView).not.toHaveBeenCalled()
-  fireEvent.keyDown(personal, { key: 'T' })
+  fireEvent.keyDown(window, shortcut)
   await waitFor(() => expect(selectView).toHaveBeenCalledWith('team'))
   expect(screen.queryByRole('menu')).toBeNull()
-  await waitFor(() => expect(trigger).toHaveFocus())
-  expect(await screen.findByRole('button', { name: 'Change workspace · Team' })).toBe(trigger)
+  await screen.findByRole('button', { name: 'Change workspace · Team' })
+  fireEvent.keyDown(window, shortcut)
+  await waitFor(() => expect(selectView).toHaveBeenCalledWith('personal'))
 })
 
 it('moves with arrows, closes on Escape without switching, and ignores repeats and composition', async () => {
