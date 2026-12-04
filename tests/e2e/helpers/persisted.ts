@@ -25,6 +25,8 @@ setting_keys = (
     "appearance.monospaceFont",
     "appearance.titleFont",
     "setup.dismissedSync",
+    "sync.state",
+    "onedrive.state",
 )
 with sqlite3.connect(uri, uri=True) as connection:
     days = [

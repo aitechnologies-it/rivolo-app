@@ -1,11 +1,11 @@
-import { expect, test } from 'playwright/test'
+import { expect, test, type Page, type TestInfo } from 'playwright/test'
 import { hasWorkspaces, openAppearanceSettings, openAssistantSettings, openSyncProvider, openWorkspaceSettings } from './helpers/settings'
 
 test.use({ serviceWorkers: 'block' })
 
 // J8's browser owner verifies migration readiness and revocation before a
 // target change or disconnect. Graph and Microsoft's sign-in are the fixtures.
-test('OneDrive Agent access follows the daily folder and revokes before changing it', async ({ page }, testInfo) => {
+async function checkRevocation(page: Page, testInfo: TestInfo, action: 'change folder' | 'disconnect') {
   const folderAddress = '/drives/fixture-drive/items/fixture-folder'
   const folder = { id: 'fixture-folder', name: 'Agent test notebook', folder: {}, parentReference: { driveId: 'fixture-drive', id: 'root' } }
   let notebookReady = false
@@ -79,16 +79,20 @@ test('OneDrive Agent access follows the daily folder and revokes before changing
   await expect(page.getByText('No access tokens yet.', { exact: true })).toBeVisible()
   if (workspaceMode) await panel.getByText('Connection details', { exact: true }).click()
   await expect(panel.getByText(/Agent test notebook/)).toBeVisible()
-  await checkWidth()
-  const initialViewport = page.viewportSize()!
-  for (const width of testInfo.project.name === 'webkit-mobile' ? [320, 375] : [1280]) {
-    await page.setViewportSize({ ...initialViewport, width })
+  if (action === 'change folder') {
     await checkWidth()
-    await expect(page.getByRole('button', { name: workspaceMode ? 'Remove Personal' : 'Disable Agent access', exact: true })).toBeVisible()
+    const initialViewport = page.viewportSize()!
+    for (const width of testInfo.project.name === 'webkit-mobile' ? [320, 375] : [1280]) {
+      await page.setViewportSize({ ...initialViewport, width })
+      await checkWidth()
+      await expect(page.getByRole('button', { name: workspaceMode ? 'Remove Personal' : 'Disable Agent access', exact: true })).toBeVisible()
+    }
+    await panel.scrollIntoViewIfNeeded()
+    await page.setViewportSize(initialViewport)
+    const screenshotDir = process.env.RIVOLO_ONEDRIVE_SCREENSHOTS
+    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/${testInfo.project.name}-after.png`, scale: 'css' })
+
   }
-  await panel.scrollIntoViewIfNeeded()
-  const screenshotDir = process.env.RIVOLO_ONEDRIVE_SCREENSHOTS
-  if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/${testInfo.project.name}-after.png`, scale: 'css' })
 
   await page.getByLabel('Token name', { exact: true }).fill('OneDrive fixture agent')
   await activate('Create token')
@@ -103,47 +107,48 @@ test('OneDrive Agent access follows the daily folder and revokes before changing
   if (workspaceMode) await openWorkspaceSettings(page, 'Personal')
   await openSyncProvider(page, 'OneDrive')
   const target = page.getByLabel('Shared folder link or OneDrive folder path')
-  await target.fill('/Another test notebook')
-  const change = 'Disable Agent access & save'
-  page.once('dialog', dialog => dialog.dismiss())
-  await activate(change)
-  await expect(page.getByText('No changes were made.', { exact: true })).toBeVisible()
-  expect((await listTools()).status()).toBe(200)
+  const change = action === 'change folder'
+    ? 'Disable Agent access & save'
+    : 'Disconnect OneDrive (& disable Agent Access)'
+  if (action === 'change folder') {
+    await target.fill('/Another test notebook')
+    page.once('dialog', dialog => dialog.dismiss())
+    await activate(change)
+    await expect(page.getByText('No changes were made.', { exact: true })).toBeVisible()
+    expect((await listTools()).status()).toBe(200)
+  }
   page.once('dialog', dialog => dialog.accept())
   await activate(change)
-  if (workspaceMode) await openAssistantSettings(page)
-  await expect(enable).toBeDisabled()
+  if (action === 'change folder') {
+    if (workspaceMode) await openAssistantSettings(page)
+    await expect(enable).toBeDisabled()
+  } else {
+    await expect(page.getByRole('button', { name: 'OneDrive Not connected', exact: true })).toBeVisible()
+  }
   expect((await listTools()).status()).toBe(401)
-
-  // Reopen the fixture folder and confirm disconnect uses the same safety gate.
-  if (workspaceMode) await openWorkspaceSettings(page, 'Personal')
-  await openSyncProvider(page, 'OneDrive')
-  await target.fill('/Rivolo')
-  await activate('Save')
-  await activate('Pull from OneDrive')
-  if (workspaceMode) await openAssistantSettings(page)
-  await expect(enable).toBeEnabled()
-  await activate(enableButtonName)
-  if (workspaceMode) await openWorkspaceSettings(page, 'Personal')
-  await openSyncProvider(page, 'OneDrive')
-  const disconnect = 'Disconnect OneDrive (& disable Agent Access)'
-  await expect(page.getByRole('button', { name: disconnect, exact: true })).toBeVisible()
-  page.once('dialog', dialog => dialog.accept())
-  await activate(disconnect)
-  await expect(page.getByRole('button', { name: 'OneDrive Not connected', exact: true })).toBeVisible()
   const snapshot = await (await page.request.get('/__fixtures/snapshot')).json()
   expect(snapshot.profiles).toHaveLength(1)
   expect(snapshot.profiles[0]).toMatchObject({ revoked_at: expect.any(String), encrypted_refresh_token: '' })
 
-  await page.goto('/privacy')
-  await expect(page.getByText(/Microsoft's Files.ReadWrite.All permission/)).toBeVisible()
-  await page.goto('/settings')
-  await openAppearanceSettings(page)
-  const rivoloIcon = page.getByRole('radio', { name: 'Rivolo', exact: true })
-  if (testInfo.project.name === 'webkit-mobile') await rivoloIcon.tap()
-  else await rivoloIcon.click()
-  await expect(rivoloIcon).toBeChecked()
-  await page.goto('/privacy')
-  await expect(page.getByText(/Microsoft's Files.ReadWrite.All permission/)).toBeVisible()
-  await checkWidth()
+  if (action === 'change folder') {
+    await page.goto('/privacy')
+    await expect(page.getByText(/Microsoft's Files.ReadWrite.All permission/)).toBeVisible()
+    await page.goto('/settings')
+    await openAppearanceSettings(page)
+    const rivoloIcon = page.getByRole('radio', { name: 'Rivolo', exact: true })
+    if (testInfo.project.name === 'webkit-mobile') await rivoloIcon.tap()
+    else await rivoloIcon.click()
+    await expect(rivoloIcon).toBeChecked()
+    await page.goto('/privacy')
+    await expect(page.getByText(/Microsoft's Files.ReadWrite.All permission/)).toBeVisible()
+    await checkWidth()
+  }
+}
+
+test('OneDrive Agent access revokes the existing token before changing folders', async ({ page }, testInfo) => {
+  await checkRevocation(page, testInfo, 'change folder')
+})
+
+test('OneDrive Agent access revokes the existing token before disconnect', async ({ page }, testInfo) => {
+  await checkRevocation(page, testInfo, 'disconnect')
 })
