@@ -249,24 +249,20 @@ test('All shows Team authors on demand and refreshes background changes', async 
   await connectWorkspaces(page)
 
   const chooser = page.getByRole('button', { name: /^Change workspace/ })
-  const switchTo = async (name: string, shortcut: string) => {
-    if (isMobile) {
-      await chooser.tap()
-      await page.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).tap()
-    } else {
+  const switchTo = async (name: string) => {
+    if (!isMobile && name === 'Personal') {
       await page.keyboard.press('Meta+Shift+s')
-      // The shortcut must still work if the panel has not received focus.
-      await page.getByRole('menu', { name: 'Switch workspace' }).waitFor()
-      await expect(page.getByRole('menuitemradio', { name: new RegExp(`^${name}`) })).toHaveAttribute('aria-keyshortcuts', shortcut.toUpperCase())
-      await page.getByRole('link', { name: 'Home', exact: true }).focus()
-      await page.keyboard.press(shortcut)
+      await expect(page.getByRole('menu', { name: 'Switch workspace' })).toHaveCount(0)
+    } else {
+      await chooser.click()
+      await page.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).click()
     }
     await expect(chooser).toHaveAccessibleName(`Change workspace · ${name}`)
   }
   await expect(page.getByText('Team note on 2026-11-24', { exact: true })).toBeVisible()
-  await switchTo('Personal', 'p')
+  await switchTo('Personal')
   await expect(page.getByText('Personal note on 2026-11-24', { exact: true })).toBeVisible()
-  await switchTo('All', 'a')
+  await switchTo('All')
 
   const all = page.getByRole('region', { name: 'All workspaces, read-only timeline' })
   await expect(all.getByText('Personal note on 2026-11-24')).toBeVisible()
@@ -326,7 +322,7 @@ test('All shows Team authors on demand and refreshes background changes', async 
   await expect(page.locator('#settings-data').getByRole('heading', { name: 'Data', exact: true })).toBeVisible()
   await page.goto('/')
   await expect(all).toBeVisible()
-  await switchTo('Team', 't')
+  await switchTo('Team')
 })
 
 test('AIT OpenAI keeps managed settings visible and asks before sending Personal context', async ({ page, isMobile }) => {
