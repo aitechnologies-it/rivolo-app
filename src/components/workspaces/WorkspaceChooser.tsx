@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { isApplePlatform } from '../../lib/device'
 import { lockPageScroll } from '../../lib/pageScrollLock'
 import { isWorkspaceShortcut, WORKSPACE_LABELS, workspaceShortcutLabel } from '../../lib/workspacePresentation'
 import { useWorkspaceStore, type PersonalColor, type WorkspaceView } from '../../lib/workspaceRuntime'
@@ -39,7 +38,7 @@ export function WorkspaceTitleBadge({ view, personalColor }: { view: WorkspaceVi
 
 type WorkspaceChooserProps = {
   narrow: boolean
-  // The shortcut only opens the chooser on the timeline.
+  // The shortcut switches workspaces on the timeline.
   shortcutEnabled: boolean
   // The phone sheet is modal: the shell makes the page behind it inert.
   onSheetOpenChange?: (open: boolean) => void
@@ -73,8 +72,8 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
     return () => cancelAnimationFrame(frame)
   }, [open])
 
-  const choose = useCallback(async (next: WorkspaceView) => {
-    close(true)
+  const choose = useCallback(async (next: WorkspaceView, restoreFocus = true) => {
+    close(restoreFocus)
     if (next === view) return
     const switched = await selectView(next)
     setAnnouncement(switched
@@ -114,17 +113,11 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
         close(true)
         return
       }
-      if (switching || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
-      const key = event.key.toUpperCase()
-      const next = VIEWS.find((candidate) => WORKSPACE_LABELS[candidate].shortcut === key)
-      if (!next) return
-      event.preventDefault()
-      event.stopPropagation()
-      void choose(next)
+
     }
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [choose, close, open, switching])
+  }, [close, open])
 
   // Focus the current workspace when the chooser opens.
   useEffect(() => {
@@ -150,15 +143,15 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
   useEffect(() => {
     if (!shortcutEnabled || status !== 'ready') return
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || event.isComposing || !isWorkspaceShortcut(event)) return
+      if (event.defaultPrevented || event.repeat || event.isComposing || switching || !isWorkspaceShortcut(event)) return
       // Another dialog or popover owns the keyboard.
       if (document.querySelector('[aria-modal="true"], [role="dialog"]')) return
       event.preventDefault()
-      setOpen(true)
+      void choose(view === 'personal' ? 'team' : 'personal', open)
     }
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [shortcutEnabled, status])
+  }, [choose, open, shortcutEnabled, status, switching, view])
 
   if (status !== 'ready') return null
 
@@ -204,7 +197,7 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
     <div role="menu" aria-label="Switch workspace" className="flex flex-col gap-0.5">
       {VIEWS.map((candidate) => {
         const selected = candidate === view
-        const { name, detail, shortcut } = WORKSPACE_LABELS[candidate]
+        const { name, detail } = WORKSPACE_LABELS[candidate]
         return (
           <button
             key={candidate}
@@ -215,11 +208,10 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
             type="button"
             role="menuitemradio"
             aria-checked={selected}
-            aria-keyshortcuts={shortcut}
             tabIndex={narrow || selected ? 0 : -1}
             disabled={switching}
             onClick={() => void choose(candidate)}
-            className={`grid min-h-12 w-full grid-cols-[auto_minmax(0,1fr)_auto_1rem] items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)] ${
+            className={`grid min-h-12 w-full grid-cols-[auto_minmax(0,1fr)_1rem] items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)] ${
               selected ? 'bg-[var(--theme-accent-soft)]' : 'hover:bg-[var(--theme-hover)]'
             }`}
           >
@@ -228,17 +220,11 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
               <span className="font-medium text-[var(--theme-text)] [overflow-wrap:anywhere]">{name}</span>
               <span className="text-xs text-[var(--theme-text-muted)]">{detail}</span>
             </span>
-            {!narrow && <kbd className="text-[11px] text-[var(--theme-text-muted)]" aria-hidden="true">{shortcut}</kbd>}
-            {narrow && <span aria-hidden="true" />}
             <span aria-hidden="true" className={`text-sm font-semibold text-[var(--theme-accent-muted-text)] ${selected ? 'visible' : 'invisible'}`}>✓</span>
           </button>
         )
       })}
-      {!narrow && (
-        <p className="px-2.5 pb-1 pt-1.5 text-[11px] text-[var(--theme-text-muted)]">
-          {shortcut} opens this menu · P, T or A to choose
-        </p>
-      )}
+
     </div>
   )
 
@@ -252,8 +238,7 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={triggerLabel}
-        title={`${triggerLabel} (${shortcut})`}
-        aria-keyshortcuts={isApplePlatform() ? 'Meta+Shift+S' : 'Control+Shift+S'}
+        title={`${triggerLabel} · ${shortcut} switches Personal and Team`}
         onClick={() => (open ? close(true) : setOpen(true))}
         onKeyDown={(event) => {
           if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
