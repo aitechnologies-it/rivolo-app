@@ -78,7 +78,7 @@ export default function AppShell() {
   const tabSync = useTabSyncState()
   useDatabaseLifecycle()
   const workspaceStatus = useWorkspaceStore((state) => state.status)
-  const [workspaceSheetOpen, setWorkspaceSheetOpen] = useState(false)
+  const [workspaceMobileMenuOpen, setWorkspaceMobileMenuOpen] = useState(false)
   const workspaceView = useWorkspaceStore((state) => state.view)
   const workspaceRegistry = useWorkspaceStore((state) => state.registry)
   const activeWorkspaceId = useWorkspaceStore((state) => state.activeId)
@@ -523,7 +523,7 @@ export default function AppShell() {
   const fixedWorkspaces = fixedWorkspacesEnabled()
   const logoIdentity = fixedWorkspaces ? 'rivolo' : appIdentity
   const showWorkspaceBadge = isSettings && fixedWorkspaces && workspaceStatus === 'ready'
-  // The chooser belongs to the timeline title; Settings has its own rows.
+  // The chooser belongs to the timeline; Settings has its own rows.
   const showWorkspaceChooser = isHome && fixedWorkspaces && workspaceStatus === 'ready'
   // An empty workspace keeps its badge when the other one has notes or sync.
   const heroCheckWanted = showWorkspaceChooser && isTimelineEmpty
@@ -566,27 +566,35 @@ export default function AppShell() {
       </svg>
     </NavLink>
   )
-  const titleControl = showWorkspaceChooser || showWorkspaceBadge ? (
+  const workspaceChooser = showWorkspaceChooser && (
+    <WorkspaceChooser
+      narrow={isNarrowViewportMode}
+      shortcutEnabled={!isWelcomeVisible || chooserOnHero}
+      onMobileMenuOpenChange={setWorkspaceMobileMenuOpen}
+    />
+  )
+  const workspaceBadge = showWorkspaceBadge && (
+    <WorkspaceTitleBadge
+      view={workspaceView}
+      personalColor={workspaceRegistry?.personalColor ?? 'green'}
+      narrow={isNarrowViewportMode}
+    />
+  )
+  const titleControl = !isNarrowViewportMode && (showWorkspaceChooser || showWorkspaceBadge) ? (
     <div
       className="workspace-title relative z-10 flex items-center justify-self-center"
       data-keep-chooser={chooserOnHero ? 'true' : undefined}
     >
       {logoLink}
       <span aria-hidden="true" className="workspace-times hero-ui-fade-up relative z-10 px-0.5 text-xs text-[var(--theme-text-subtle)]">×</span>
-      {showWorkspaceChooser ? (
-        <WorkspaceChooser
-          narrow={isNarrowViewportMode}
-          shortcutEnabled={!isWelcomeVisible || chooserOnHero}
-          onSheetOpenChange={setWorkspaceSheetOpen}
-        />
-      ) : <WorkspaceTitleBadge view={workspaceView} personalColor={workspaceRegistry?.personalColor ?? 'green'} />}
+      {workspaceChooser || workspaceBadge}
     </div>
   ) : logoLink
 
   return (
     <div
-      // The phone workspace sheet is modal; it renders outside this root.
-      inert={workspaceSheetOpen}
+      // The phone workspace menu renders outside this root as a dialog.
+      inert={workspaceMobileMenuOpen}
       className="app-shell-root min-h-full text-[var(--theme-text)]"
       data-desktop-card-open={isDesktopChatMode || isDesktopSearchCardOpen ? 'true' : 'false'}
       data-desktop-panel-expanded={desktopPanelExpanded ? 'true' : 'false'}
@@ -640,7 +648,7 @@ export default function AppShell() {
             {!isNarrowViewportMode && <div id="header-undo-slot" className="flex items-center" />}
           </div>
           {titleControl}
-          <div className="relative z-10 flex items-center justify-end gap-1 sm:gap-2">
+          <div className={`relative z-10 flex items-center justify-end gap-1 sm:gap-2 ${isNarrowViewportMode && showWorkspaceBadge ? 'mobile-workspace-header-end' : ''}`}>
             {showAttention && (
               <AttentionPopover
                 items={attentionItems}
@@ -682,6 +690,7 @@ export default function AppShell() {
                 <img src="/gear.svg" alt="" className="h-5 w-5" />
               </NavLink>
             )}
+            {isNarrowViewportMode && workspaceBadge}
           </div>
         </header>
       )}
@@ -699,8 +708,13 @@ export default function AppShell() {
               buttonClassName={topIconButton}
             />
           </div>
-          {titleControl}
-          <span />
+          {logoLink}
+          <div
+            className="workspace-title mobile-workspace-header-end flex justify-self-end"
+            data-keep-chooser={chooserOnHero ? 'true' : undefined}
+          >
+            {workspaceChooser}
+          </div>
         </header>
       )}
 
