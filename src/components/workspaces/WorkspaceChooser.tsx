@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { lockPageScroll } from '../../lib/pageScrollLock'
-import { isWorkspaceShortcut, WORKSPACE_LABELS, workspaceShortcutLabel } from '../../lib/workspacePresentation'
+import { isWorkspaceShortcut, WORKSPACE_LABELS, workspaceShortcutLabel, workspaceTone } from '../../lib/workspacePresentation'
 import { useWorkspaceStore, type PersonalColor, type WorkspaceView } from '../../lib/workspaceRuntime'
 import WorkspaceBadge from './WorkspaceBadge'
 
@@ -29,27 +29,34 @@ function TitleBadgeContent({ view, personalColor, open }: {
   )
 }
 
-export function WorkspaceTitleBadge({ view, personalColor, narrow = false }: {
+export function WorkspaceTitleBadge({ view, personalColor, narrow = false, mobileFrameClassName }: {
   view: WorkspaceView
   personalColor: PersonalColor
   narrow?: boolean
+  mobileFrameClassName?: string
 }) {
   return (
-    <span role="img" aria-label={WORKSPACE_LABELS[view].name} className={narrow ? mobileBadgeLayout : titleBadgeLayout}>
-      {narrow ? <WorkspaceBadge view={view} personalColor={personalColor} /> : <TitleBadgeContent view={view} personalColor={personalColor} />}
+    <span
+      role="img"
+      aria-label={WORKSPACE_LABELS[view].name}
+      className={narrow ? `${mobileFrameClassName ?? mobileBadgeLayout} workspace-tone workspace-header-control` : titleBadgeLayout}
+      data-tone={narrow ? workspaceTone(view, personalColor) : undefined}
+    >
+      {narrow ? <WorkspaceBadge view={view} personalColor={personalColor} size="glyph" /> : <TitleBadgeContent view={view} personalColor={personalColor} />}
     </span>
   )
 }
 
 type WorkspaceChooserProps = {
   narrow: boolean
+  mobileButtonClassName?: string
   // The shortcut switches workspaces on the timeline.
   shortcutEnabled: boolean
   // The shell makes the page behind the phone menu inert.
   onMobileMenuOpenChange?: (open: boolean) => void
 }
 
-export default function WorkspaceChooser({ narrow, shortcutEnabled, onMobileMenuOpenChange }: WorkspaceChooserProps) {
+export default function WorkspaceChooser({ narrow, mobileButtonClassName, shortcutEnabled, onMobileMenuOpenChange }: WorkspaceChooserProps) {
   const status = useWorkspaceStore((state) => state.status)
   const view = useWorkspaceStore((state) => state.view)
   const registry = useWorkspaceStore((state) => state.registry)
@@ -267,11 +274,15 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onMobileMenu
       <button
         ref={triggerRef}
         type="button"
-        className={`workspace-trigger hero-ui-fade-up ${narrow ? mobileBadgeLayout : titleBadgeLayout} rounded-xl motion-reduce:transition-none text-[var(--theme-text-subtle)] transition hover:text-[var(--theme-text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)] ${mobileMenuOpen ? 'bg-[var(--theme-hover)]' : ''}`}
+        className={`workspace-trigger hero-ui-fade-up motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)] ${narrow
+          ? `${mobileButtonClassName ?? mobileBadgeLayout} workspace-tone workspace-header-control`
+          : `${titleBadgeLayout} rounded-xl text-[var(--theme-text-subtle)] transition hover:text-[var(--theme-text-muted)]`
+        }`}
         aria-haspopup={narrow ? 'dialog' : 'menu'}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={triggerLabel}
+        data-tone={narrow ? workspaceTone(view, personalColor) : undefined}
         tabIndex={narrow ? 0 : undefined}
         title={`${triggerLabel} · ${shortcut} switches Personal and Team`}
         onClick={() => (open ? close(true) : setOpen(true))}
@@ -281,7 +292,7 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onMobileMenu
           setOpen(true)
         }}
       >
-        {narrow ? <WorkspaceBadge view={view} personalColor={personalColor} animateKey={view} /> : (
+        {narrow ? <WorkspaceBadge view={view} personalColor={personalColor} size="glyph" animateKey={view} /> : (
           <TitleBadgeContent view={view} personalColor={personalColor} open={open} />
         )}
       </button>

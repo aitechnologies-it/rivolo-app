@@ -35,7 +35,7 @@ const legacySnapshot = () => {
   }
 }
 
-test('an existing notebook opens as Team and keeps its notes and provider binding', async ({ page }) => {
+test('an existing notebook opens as Team and keeps its notes and provider binding', async ({ page, isMobile }) => {
   await page.route('**/__fixtures/legacy-notebook', (route) =>
     route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Legacy notebook fixture</title>' }),
   )
@@ -75,7 +75,14 @@ test('an existing notebook opens as Team and keeps its notes and provider bindin
 
   await team.click()
   await page.getByRole('menuitemradio', { name: /^Personal/ }).click()
-  await expect(page.getByRole('button', { name: 'Change workspace · Personal' })).toBeVisible()
   await expect(note).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Skip for now. Start Today', exact: true })).toBeVisible()
+  if (isMobile) {
+    await expect(page.getByRole('banner').getByRole('button', { name: /^Change workspace/ })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Open Team', exact: true }).tap()
+    await expect(team).toBeVisible()
+    await expect(note).toBeVisible()
+  } else {
+    await expect(page.getByRole('button', { name: 'Change workspace · Personal' })).toBeVisible()
+  }
 })

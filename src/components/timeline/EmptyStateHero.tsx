@@ -1,7 +1,11 @@
-import type { MutableRefObject } from 'react'
+import { useState, type MutableRefObject } from 'react'
 import { Link } from 'react-router-dom'
 import AppLogo from '../AppLogo'
 import type { AppIdentity } from '../../lib/appIdentity'
+import { WORKSPACE_LABELS } from '../../lib/workspacePresentation'
+import { useWorkspaceStore, type WorkspaceRole } from '../../lib/workspaceRuntime'
+
+const secondaryActionClass = 'inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold transition hover:bg-[rgb(var(--theme-accent-rgb)/0.10)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--theme-accent-rgb)/0.42)]'
 
 type EmptyStateHeroProps = {
   isLogoAnimating: boolean
@@ -25,6 +29,7 @@ type EmptyStateHeroProps = {
   } | null
   // False while the OneDrive setup plan is still loading.
   actionsReady?: boolean
+  alternateWorkspace?: WorkspaceRole | null
 }
 
 export default function EmptyStateHero({
@@ -39,7 +44,10 @@ export default function EmptyStateHero({
   setupNote = null,
   oneDriveSetup = null,
   actionsReady = true,
+  alternateWorkspace,
 }: EmptyStateHeroProps) {
+  const switching = useWorkspaceStore((state) => state.switching)
+  const [switchError, setSwitchError] = useState(false)
 
   return (
     <section className="hero-empty relative my-auto flex min-h-[60vh] flex-col items-center justify-center gap-8 px-6 py-16 text-center sm:px-12 sm:py-20">
@@ -84,7 +92,7 @@ export default function EmptyStateHero({
           {setupNote && <p className="max-w-xs text-sm text-slate-500">{setupNote}</p>}
           {requireConnection && (
             <Link
-              className="inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-[var(--theme-accent-text)] transition hover:bg-[rgb(var(--theme-accent-rgb)/0.10)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--theme-accent-rgb)/0.42)]"
+              className={`${secondaryActionClass} text-[var(--theme-accent-text)]`}
               to="/settings#settings-sync"
             >
               Other options in Settings
@@ -92,7 +100,7 @@ export default function EmptyStateHero({
           )}
           {oneDriveSetup.error && <p role="alert" className="max-w-xs text-sm text-rose-600">{oneDriveSetup.error}</p>}
           {!requireConnection && <button
-            className="mt-2 inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-[var(--theme-accent-text)] transition hover:bg-[rgb(var(--theme-accent-rgb)/0.10)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--theme-accent-rgb)/0.42)]"
+            className={`mt-2 ${secondaryActionClass} text-[var(--theme-accent-text)]`}
             type="button"
             onClick={onStartToday}
           >
@@ -113,6 +121,22 @@ export default function EmptyStateHero({
             Start Today
           </button>
           <p></p>
+        </div>
+      )}
+      {alternateWorkspace && (
+        <div className="-mt-6">
+          <button
+            type="button"
+            className={`${secondaryActionClass} text-[var(--theme-text-soft)]`}
+            disabled={switching}
+            onClick={async () => {
+              setSwitchError(false)
+              if (!await useWorkspaceStore.getState().selectView(alternateWorkspace)) setSwitchError(true)
+            }}
+          >
+            Open {WORKSPACE_LABELS[alternateWorkspace].name}
+          </button>
+          {switchError && <p role="alert" className="text-sm text-rose-600">Could not switch workspace. Try again.</p>}
         </div>
       )}
     </section>

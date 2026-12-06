@@ -1,6 +1,7 @@
 import { expect, test } from 'playwright/test'
 import { hasWorkspaces, openSyncProvider, openWorkspaceSettings } from './helpers/settings'
 import { connectDropbox } from './helpers/dropbox'
+import { waitForPersistedContent } from './helpers/persisted'
 
 // Provider HTTP is routed by the test; a service worker would bypass routing.
 test.use({ serviceWorkers: 'block' })
@@ -13,6 +14,9 @@ test.use({ serviceWorkers: 'block' })
 test('Team signs in to Dropbox with its own credential and leaves Personal signed out', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Start Today' }).click()
+  const personalNote = 'Personal note before Team sign-in'
+  await page.locator('.cm-content[contenteditable="true"]').first().fill(personalNote)
+  await waitForPersistedContent(page, ({ days }) => days.some((day) => day.content_md === personalNote))
   await page.goto('/settings')
   test.skip(!(await hasWorkspaces(page)), 'Single-notebook build')
   await openWorkspaceSettings(page, 'Team')
@@ -32,4 +36,5 @@ test('Team signs in to Dropbox with its own credential and leaves Personal signe
   await expect(page.getByRole('button', { name: /^Dropbox / })).toContainText('Not connected')
   await page.getByRole('link', { name: 'Back', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Change workspace · Personal' })).toBeVisible()
+  await expect(page.getByText(personalNote, { exact: true })).toBeVisible()
 })

@@ -6,7 +6,7 @@ import { EditorSelection } from '@codemirror/state'
 import BottomTrayPortal from '../components/BottomTrayPortal'
 import DayEditorCard from '../components/timeline/DayEditorCard'
 import EmptyStateHero from '../components/timeline/EmptyStateHero'
-import { Link } from 'react-router-dom'
+import { Link, useOutletContext } from 'react-router-dom'
 import type { AppIdentity } from '../lib/appIdentity'
 import AppLogo from '../components/AppLogo'
 import ChatMessageList from '../components/timeline/ChatMessageList'
@@ -29,7 +29,7 @@ import { addDays, formatHumanDate, getTodayId, parseDayId } from '../lib/dates'
 import { SEARCH_FILTER_LABELS } from '../lib/searchFilters'
 import { debugLog, startDebugTimer } from '../lib/debugLogs'
 import type { Day, DaySearchResult, SearchFilter } from '../lib/dayRepository'
-import { assertWorkspaceTakesNotes, getActiveWorkspaceStorage, getWorkspaceProviders, registerWorkspaceLeaveHook, useWorkspaceStore, workspaceRoleOf } from '../lib/workspaceRuntime'
+import { assertWorkspaceTakesNotes, getActiveWorkspaceStorage, getWorkspaceProviders, registerWorkspaceLeaveHook, useWorkspaceStore, workspaceRoleOf, type WorkspaceRole } from '../lib/workspaceRuntime'
 import { startOneDriveSetup } from '../lib/workspaceSetup'
 import { claimPrimaryTabForSync } from '../lib/tabSyncCoordinator'
 import { fixedWorkspacesEnabled, teamNotebookDefault } from '../lib/deploymentPolicy'
@@ -1102,6 +1102,7 @@ export default function Timeline() {
   )
 
   const workspaceRole = workspaceRoleOf(useWorkspaceStore.getState().registry, workspace.id)
+  const heroAlternateWorkspace = useOutletContext<WorkspaceRole | null>()
   const { sending, chatError, handleChatSend, handleChatInsert, handleNewChat } = useTimelineChat({
     messages,
     setMessages,
@@ -2281,6 +2282,7 @@ export default function Timeline() {
               : null}
           oneDriveSetup={oneDriveSetup}
           actionsReady={setupPlanKnown}
+          alternateWorkspace={heroAlternateWorkspace}
         />
       )}
 

@@ -2510,9 +2510,9 @@ html[data-theme='dark'] .workspace-tone[data-tone='slate'] { --ws-bg: #252d38; -
 html[data-theme='dark'] .workspace-tone[data-tone='blue'] { --ws-bg: #1a3550; --ws-ink: #b0d6f5; --ws-ring: #31597f; }
 
 /* In light mode the AIT artwork keeps its brand colours on a light badge. */
-.workspace-badge[data-artwork='ait'] { background: #e7f1fc; }
+.workspace-badge[data-artwork='ait']:not(.workspace-header-glyph) { background: #e7f1fc; }
 /* In dark mode the Team badge is a dark circle with the white AIT mark. */
-html[data-theme='dark'] .workspace-badge[data-artwork='ait'] { background: #0f1b2d; }
+html[data-theme='dark'] .workspace-badge[data-artwork='ait']:not(.workspace-header-glyph) { background: #0f1b2d; }
 .workspace-badge .ait-brain-white { display: none; }
 html[data-theme='dark'] .workspace-badge .ait-brain-white { display: block; filter: none; }
 html[data-theme='dark'] .workspace-badge .ait-brain-light { display: none; }
@@ -2523,8 +2523,27 @@ html[data-theme='dark'] .workspace-badge .ait-brain-light { display: none; }
 :root[data-animations='off'] .workspace-badge-enter { animation: none; }
 :root[data-animations='off'] .workspace-trigger,
 :root[data-animations='off'] .workspace-trigger * { transition: none; }
-.mobile-workspace-header-end {
-  margin-right: max(0.5rem, env(safe-area-inset-right));
+.mobile-shell-gutters {
+  padding-inline: max(0.5rem, env(safe-area-inset-left), env(safe-area-inset-right));
+}
+
+.app-shell-top-header.mobile-workspace-header {
+  position: relative;
+  top: auto;
+  margin-block: 0 1rem;
+}
+
+.app-shell-top-header.mobile-workspace-header ~ .app-main {
+  padding-top: 0;
+}
+
+.workspace-header-control {
+  border-color: var(--ws-ring);
+  background-color: var(--ws-bg);
+}
+
+.workspace-trigger.workspace-header-control:is(:hover, [aria-expanded='true']) {
+  background-color: color-mix(in srgb, var(--ws-bg), var(--ws-ring) 24%);
 }
 
 .workspace-mobile-menu {

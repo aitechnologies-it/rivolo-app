@@ -5,7 +5,7 @@ import { waitForPersistedContent } from './helpers/persisted'
 // Team settings open in place from Personal: Team's sync and data are
 // editable while the Timeline keeps Personal. Team notes still require a
 // connected shared notebook.
-test('an unconnected Team notebook connects before anyone writes in it', async ({ page }) => {
+test('an unconnected Team notebook connects before anyone writes in it', async ({ page, isMobile }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Start Today' }).click()
   const personalNote = page.locator('.cm-content[contenteditable="true"]').first()
@@ -39,6 +39,10 @@ test('an unconnected Team notebook connects before anyone writes in it', async (
   await page.getByRole('menuitemradio', { name: /^Team/ }).click()
   await expect(page.getByRole('link', { name: 'Connect the Team notebook' })).toBeVisible()
   await expect(page.getByRole('button', { name: /Start Today/ })).toHaveCount(0)
+  if (isMobile) {
+    await expect(page.getByRole('banner').getByRole('button', { name: /^Change workspace/ })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Open Personal' })).toBeVisible()
+  }
 
   await page.getByRole('link', { name: 'Connect the Team notebook' }).click()
   await expect(page).toHaveURL(/\/settings#settings-sync$/)
@@ -55,4 +59,10 @@ test('an unconnected Team notebook connects before anyone writes in it', async (
   await expect(page.getByRole('button', { name: /^Dropbox / })).toBeVisible()
   await expect(page.getByRole('button', { name: /^Google Drive / })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Connect Team OneDrive' })).toBeEnabled()
+  if (isMobile) {
+    await page.getByRole('link', { name: 'Back', exact: true }).tap()
+    await page.getByRole('button', { name: 'Open Personal' }).tap()
+    await expect(page.getByRole('button', { name: 'Change workspace · Personal' })).toBeVisible()
+    await expect(personalNote).toContainText('Personal note stays open while browsing settings')
+  }
 })
