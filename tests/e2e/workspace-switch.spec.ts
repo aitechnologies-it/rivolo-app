@@ -286,7 +286,13 @@ test('Team header stays in place between the Timeline and Settings', async ({ pa
 
   if (isMobile) {
     await page.setViewportSize({ width: 660, height: 550 })
-    const wideTimelineWordmark = await wordmark.boundingBox()
+    // Measure both headers at the top. Returning from Settings restores the
+    // timeline's scroll position, and resizing can keep that position.
+    const wideTimelineWordmark = await wordmark.evaluate((logo) => {
+      window.scrollTo({ top: 0, behavior: 'instant' })
+      const { x, y, width, height } = logo.getBoundingClientRect()
+      return { x, y, width, height }
+    })
     await page.goto('/settings')
     await expect(header.getByRole('img', { name: 'Team', exact: true })).toBeVisible()
     expect(await wordmark.boundingBox()).toEqual(wideTimelineWordmark)
