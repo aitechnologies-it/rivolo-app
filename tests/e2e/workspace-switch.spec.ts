@@ -283,6 +283,18 @@ test('Team header stays in place between the Timeline and Settings', async ({ pa
   await header.getByRole('link', { name: 'Back', exact: true }).press('Enter')
   await expect(header.getByRole('button', { name: 'Change workspace · Team' })).toBeVisible()
   expect(await wordmark.boundingBox()).toEqual(timelineWordmark)
+
+  if (isMobile) {
+    await page.setViewportSize({ width: 660, height: 550 })
+    const wideTimelineWordmark = await wordmark.boundingBox()
+    await page.goto('/settings')
+    await expect(header.getByRole('img', { name: 'Team', exact: true })).toBeVisible()
+    expect(await wordmark.boundingBox()).toEqual(wideTimelineWordmark)
+    const back = (await header.getByRole('link', { name: 'Back', exact: true }).boundingBox())!
+    const indicator = (await header.getByRole('img', { name: 'Team', exact: true }).boundingBox())!
+    expect(back.height).toBe(indicator.height)
+    expect(back.y).toBeCloseTo(indicator.y, 0)
+  }
 })
 
 test('All shows Team authors on demand and refreshes background changes', async ({ page, isMobile }) => {
@@ -359,6 +371,24 @@ test('All shows Team authors on demand and refreshes background changes', async 
   await expect(all.getByText('Team note on 2026-11-24')).toHaveCount(0)
   await expect(all.getByText('Personal note on 2026-11-24')).toBeVisible()
   await expect(chooser).toHaveAccessibleName('Change workspace · All')
+
+  if (isMobile) {
+    await page.setViewportSize({ width: 320, height: 430 })
+    const menu = (await page.getByRole('button', { name: 'Menu', exact: true }).boundingBox())!
+    const source = all.getByRole('button', { name: /^Open Team on / }).last()
+    const tapY = menu.y + menu.height / 2
+    await source.evaluate((button, y) => {
+      const rect = button.getBoundingClientRect()
+      window.scrollBy({ top: rect.top + rect.height / 2 - y, behavior: 'instant' })
+    }, tapY)
+    const sourceBox = (await source.boundingBox())!
+    expect(sourceBox.x).toBeGreaterThan(menu.x + menu.width)
+    expect(sourceBox.y + sourceBox.height / 2).toBeCloseTo(tapY, -1)
+    await page.touchscreen.tap(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2)
+    await expect(chooser).toHaveAccessibleName('Change workspace · Team')
+    await page.setViewportSize({ width: 320, height: 650 })
+    await switchTo('All')
+  }
 
   await page.goto('/settings?syncProvider=dropbox#settings-sync')
   const workspaces = page.getByRole('region', { name: 'Workspaces', exact: true })

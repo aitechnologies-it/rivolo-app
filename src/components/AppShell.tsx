@@ -618,11 +618,11 @@ export default function AppShell() {
       />
       {!isMobileHome && (
         <header
-          className={`app-shell-top-header app-shell-fixed-header-width app-shell-fixed-right-aware relative left-0 z-30 mx-auto mt-4 grid h-16 grid-cols-[1fr_auto_1fr] items-center px-2 sm:fixed sm:top-0 sm:mt-0 sm:px-0 ${isNarrowViewportMode && showWorkspaceBadge ? 'mobile-workspace-header' : ''}`}
+          className={`app-shell-top-header app-shell-fixed-header-width app-shell-fixed-right-aware relative left-0 z-30 mx-auto mt-4 grid h-16 grid-cols-[1fr_auto_1fr] items-center px-2 sm:fixed sm:top-0 sm:mt-0 sm:px-0 ${isNarrowViewportMode && showWorkspaceBadge ? 'mobile-workspace-header mobile-shell-gutters' : ''}`}
         >
           <div className="relative z-10 flex items-center gap-2">
             {showBackButton && (
-              <NavLink to={backTarget} className={backButtonClass} aria-label="Back">
+              <NavLink to={backTarget} className={isNarrowViewportMode && showWorkspaceBadge ? mobileHeaderIconButton : backButtonClass} aria-label="Back">
                 <span
                   aria-hidden="true"
                   className="h-5 w-5 bg-current [mask-image:url('/caret-left.svg')] [mask-position:center] [mask-repeat:no-repeat] [mask-size:contain] [-webkit-mask-image:url('/caret-left.svg')] [-webkit-mask-position:center] [-webkit-mask-repeat:no-repeat] [-webkit-mask-size:contain]"
@@ -705,7 +705,7 @@ export default function AppShell() {
           still scrolls away with the timeline, and full-screen chat has its own bar. */}
       {showShellLogoHeader && (
         <div className="relative z-30 h-20">
-          <header className="app-shell-fixed-header-width mobile-workspace-header sticky top-0 mx-auto grid h-16 grid-cols-[1fr_auto_1fr] items-center">
+          <header className="app-shell-fixed-header-width mobile-shell-gutters sticky top-0 mx-auto grid h-16 grid-cols-[1fr_auto_1fr] items-center">
             <div className="relative z-10 flex items-center">
               <ShortcutsPopover
                 shortcutsRef={shortcutsRef}
