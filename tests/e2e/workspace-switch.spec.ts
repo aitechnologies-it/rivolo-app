@@ -226,12 +226,19 @@ test('Team header stays in place between the Timeline and Settings', async ({ pa
 
   const chooser = header.getByRole('button', { name: 'Change workspace · Team' })
   if (isMobile) {
+    const help = header.getByRole('button', { name: 'Help and shortcuts' })
+    const helpButton = (await help.boundingBox())!
     const trigger = (await chooser.boundingBox())!
     const viewport = page.viewportSize()!
     expect(timelineWordmark!.x + timelineWordmark!.width / 2).toBeCloseTo(viewport.width / 2, 0)
     expect(trigger.x).toBeGreaterThan(timelineWordmark!.x + timelineWordmark!.width)
-    expect(trigger.width).toBeGreaterThanOrEqual(44)
-    expect(trigger.height).toBeGreaterThanOrEqual(44)
+    expect(trigger.width).toBe(helpButton.width)
+    expect(trigger.height).toBe(helpButton.height)
+    expect(trigger.y).toBeCloseTo(helpButton.y, 0)
+    expect(viewport.width - trigger.x - trigger.width).toBeCloseTo(helpButton.x, 0)
+    for (const property of ['border-radius', 'border-top-width', 'background-color', 'box-shadow']) {
+      await expect(chooser).toHaveCSS(property, await help.evaluate((button, name) => getComputedStyle(button).getPropertyValue(name), property))
+    }
     await chooser.tap()
     const dialog = page.getByRole('dialog', { name: 'Switch workspace' })
     await expect(dialog.getByRole('menuitemradio', { name: /^Team/ })).toBeChecked()
@@ -261,7 +268,13 @@ test('Team header stays in place between the Timeline and Settings', async ({ pa
   }
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
   expect(await wordmark.boundingBox()).toEqual(timelineWordmark)
-  expect(await badge.boundingBox()).toEqual(timelineBadge)
+  const settingsBadge = (await badge.boundingBox())!
+  if (isMobile) {
+    expect(settingsBadge.x + settingsBadge.width / 2).toBeCloseTo(timelineBadge!.x + timelineBadge!.width / 2, 0)
+    expect(settingsBadge.y + settingsBadge.height / 2).toBeCloseTo(timelineBadge!.y + timelineBadge!.height / 2, 0)
+  } else {
+    expect(settingsBadge).toEqual(timelineBadge)
+  }
   await expect(header.getByRole('img', { name: 'Team', exact: true })).toBeVisible()
   await expect(header.getByRole('button', { name: /^Change workspace/ })).toHaveCount(0)
 

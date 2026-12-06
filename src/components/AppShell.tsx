@@ -32,8 +32,9 @@ import { useDaysStore } from '../store/useDaysStore'
 import { useSyncStore } from '../store/useSyncStore'
 import { useUIStore } from '../store/useUIStore'
 
-const topIconButton =
-  'flex h-11 w-11 items-center justify-center rounded-full border border-[var(--theme-border)] bg-[var(--theme-surface)] text-[var(--theme-text-soft)] shadow-sm transition hover:border-[var(--theme-border-strong)] hover:bg-[var(--theme-hover)] sm:h-9 sm:w-9'
+const mobileHeaderIconButton =
+  'flex h-11 w-11 items-center justify-center rounded-full border border-[var(--theme-border)] bg-[var(--theme-surface)] text-[var(--theme-text-soft)] shadow-sm transition hover:border-[var(--theme-border-strong)] hover:bg-[var(--theme-hover)]'
+const topIconButton = `${mobileHeaderIconButton} sm:h-9 sm:w-9`
 const trayIconButton =
   'flex h-11 w-11 items-center justify-center rounded-full border border-[var(--theme-border)] bg-[var(--theme-surface)] text-[var(--theme-text-soft)] shadow-sm transition hover:border-[var(--theme-border-strong)] hover:bg-[var(--theme-hover)] sm:h-10 sm:w-10'
 const backButtonClass =
@@ -569,6 +570,7 @@ export default function AppShell() {
   const workspaceChooser = showWorkspaceChooser && (
     <WorkspaceChooser
       narrow={isNarrowViewportMode}
+      mobileButtonClassName={mobileHeaderIconButton}
       shortcutEnabled={!isWelcomeVisible || chooserOnHero}
       onMobileMenuOpenChange={setWorkspaceMobileMenuOpen}
     />
@@ -612,7 +614,7 @@ export default function AppShell() {
       />
       {!isMobileHome && (
         <header
-          className="app-shell-top-header app-shell-fixed-header-width app-shell-fixed-right-aware relative left-0 z-30 mx-auto mt-4 grid h-16 grid-cols-[1fr_auto_1fr] items-center px-2 sm:fixed sm:top-0 sm:mt-0 sm:px-0"
+          className={`app-shell-top-header app-shell-fixed-header-width app-shell-fixed-right-aware relative left-0 z-30 mx-auto mt-4 grid h-16 grid-cols-[1fr_auto_1fr] items-center px-2 sm:fixed sm:top-0 sm:mt-0 sm:px-0 ${isNarrowViewportMode && showWorkspaceBadge ? 'mobile-workspace-header' : ''}`}
         >
           <div className="relative z-10 flex items-center gap-2">
             {showBackButton && (
@@ -648,7 +650,7 @@ export default function AppShell() {
             {!isNarrowViewportMode && <div id="header-undo-slot" className="flex items-center" />}
           </div>
           {titleControl}
-          <div className={`relative z-10 flex items-center justify-end gap-1 sm:gap-2 ${isNarrowViewportMode && showWorkspaceBadge ? 'mobile-workspace-header-end' : ''}`}>
+          <div className="relative z-10 flex items-center justify-end gap-1 sm:gap-2">
             {showAttention && (
               <AttentionPopover
                 items={attentionItems}
@@ -699,18 +701,18 @@ export default function AppShell() {
           beside the composer. Chat renders its own brand bar inside the overlay.
           This fork keeps help on mobile: it holds the project hashtag guide. */}
       {showShellLogoHeader && (
-        <header className="app-shell-fixed-header-width relative left-0 z-30 mx-auto mt-4 grid h-16 grid-cols-[1fr_auto_1fr] items-center px-2">
+        <header className="app-shell-fixed-header-width mobile-workspace-header relative left-0 z-30 mx-auto mt-4 grid h-16 grid-cols-[1fr_auto_1fr] items-center">
           <div className="relative z-10 flex items-center">
             <ShortcutsPopover
               shortcutsRef={shortcutsRef}
               showShortcuts={showShortcuts}
               onToggle={() => setShowShortcuts((prev) => !prev)}
-              buttonClassName={topIconButton}
+              buttonClassName={mobileHeaderIconButton}
             />
           </div>
           {logoLink}
           <div
-            className="workspace-title mobile-workspace-header-end flex justify-self-end"
+            className="workspace-title flex justify-self-end"
             data-keep-chooser={chooserOnHero ? 'true' : undefined}
           >
             {workspaceChooser}
