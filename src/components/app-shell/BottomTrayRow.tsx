@@ -9,6 +9,7 @@ type BottomTrayRowProps = {
   showLauncherButtons: boolean
   launcherSpread: boolean
   mobileMenu: ReactNode
+  mobileMenuAtStart?: boolean
   showScrollToToday: boolean
   onScrollToToday: () => void
   showVeil?: boolean
@@ -23,6 +24,7 @@ export default function BottomTrayRow({
   showLauncherButtons,
   launcherSpread,
   mobileMenu,
+  mobileMenuAtStart = false,
   showScrollToToday,
   onScrollToToday,
   showVeil = true,
@@ -115,7 +117,11 @@ export default function BottomTrayRow({
         */}
         <Fragment key="tray">{trayCenter}</Fragment>
 
-        {mobileMenu && <div className="bottom-tray-menu flex items-center self-stretch">{mobileMenu}</div>}
+        {mobileMenu && (
+          <div className={`bottom-tray-menu flex items-center self-stretch ${mobileMenuAtStart ? 'order-first ml-[env(safe-area-inset-left)]' : ''}`}>
+            {mobileMenu}
+          </div>
+        )}
 
         {!launcherSpread && scrollToTodayButton}
       </div>

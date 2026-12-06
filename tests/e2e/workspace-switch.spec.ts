@@ -225,6 +225,8 @@ test('Team header stays in place between the Timeline and Settings', async ({ pa
   expect(timelineBadge).not.toBeNull()
 
   const chooser = header.getByRole('button', { name: 'Change workspace · Team' })
+  const chooserFill = await chooser.evaluate((button) => getComputedStyle(button).backgroundColor)
+  const chooserBorder = await chooser.evaluate((button) => getComputedStyle(button).borderTopColor)
   if (isMobile) {
     const help = header.getByRole('button', { name: 'Help and shortcuts' })
     const helpButton = (await help.boundingBox())!
@@ -236,9 +238,10 @@ test('Team header stays in place between the Timeline and Settings', async ({ pa
     expect(trigger.height).toBe(helpButton.height)
     expect(trigger.y).toBeCloseTo(helpButton.y, 0)
     expect(viewport.width - trigger.x - trigger.width).toBeCloseTo(helpButton.x, 0)
-    for (const property of ['border-radius', 'border-top-width', 'background-color', 'box-shadow']) {
+    for (const property of ['border-radius', 'border-top-width', 'box-shadow']) {
       await expect(chooser).toHaveCSS(property, await help.evaluate((button, name) => getComputedStyle(button).getPropertyValue(name), property))
     }
+    await expect(chooser).not.toHaveCSS('background-color', await help.evaluate((button) => getComputedStyle(button).backgroundColor))
     await chooser.tap()
     const dialog = page.getByRole('dialog', { name: 'Switch workspace' })
     await expect(dialog.getByRole('menuitemradio', { name: /^Team/ })).toBeChecked()
@@ -268,12 +271,11 @@ test('Team header stays in place between the Timeline and Settings', async ({ pa
   }
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
   expect(await wordmark.boundingBox()).toEqual(timelineWordmark)
-  const settingsBadge = (await badge.boundingBox())!
+  expect(await badge.boundingBox()).toEqual(timelineBadge)
   if (isMobile) {
-    expect(settingsBadge.x + settingsBadge.width / 2).toBeCloseTo(timelineBadge!.x + timelineBadge!.width / 2, 0)
-    expect(settingsBadge.y + settingsBadge.height / 2).toBeCloseTo(timelineBadge!.y + timelineBadge!.height / 2, 0)
-  } else {
-    expect(settingsBadge).toEqual(timelineBadge)
+    const indicator = header.getByRole('img', { name: 'Team', exact: true })
+    await expect(indicator).toHaveCSS('background-color', chooserFill)
+    await expect(indicator).toHaveCSS('border-top-color', chooserBorder)
   }
   await expect(header.getByRole('img', { name: 'Team', exact: true })).toBeVisible()
   await expect(header.getByRole('button', { name: /^Change workspace/ })).toHaveCount(0)
@@ -303,6 +305,14 @@ test('All shows Team authors on demand and refreshes background changes', async 
   await expect(page.getByText('Team note on 2026-11-24', { exact: true })).toBeVisible()
   await switchTo('Personal')
   await expect(page.getByText('Personal note on 2026-11-24', { exact: true })).toBeVisible()
+  const logo = page.getByRole('banner').getByRole('link', { name: 'Home', exact: true })
+  const personalHeader = await logo.boundingBox()
+  if (isMobile) {
+    // The browser can leave the timeline a few pixels down after returning from the editor.
+    await page.evaluate(() => window.scrollTo({ top: 16, behavior: 'instant' }))
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(16, 0)
+    expect((await logo.boundingBox())!.y).toBeCloseTo(personalHeader!.y, 0)
+  }
   await switchTo('All')
 
   const all = page.getByRole('region', { name: 'All workspaces, read-only timeline' })
@@ -313,6 +323,10 @@ test('All shows Team authors on demand and refreshes background changes', async 
   const openMobileMenu = () => page.getByRole('button', { name: 'Menu', exact: true }).tap()
   const closeMobileMenu = () => page.locator('.mobile-menu-scrim').tap({ position: { x: 20, y: 100 } })
   if (isMobile) {
+    expect((await logo.boundingBox())!.y).toBeCloseTo(personalHeader!.y, 0)
+    const menuButton = (await page.getByRole('button', { name: 'Menu', exact: true }).boundingBox())!
+    const helpButton = (await page.getByRole('button', { name: 'Help and shortcuts' }).boundingBox())!
+    expect(menuButton.x).toBeCloseTo(helpButton.x, 0)
     await expect(teamAuthor).toHaveCount(0)
     await openMobileMenu()
     await authors.tap()

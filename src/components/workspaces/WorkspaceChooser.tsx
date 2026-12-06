@@ -29,14 +29,20 @@ function TitleBadgeContent({ view, personalColor, open }: {
   )
 }
 
-export function WorkspaceTitleBadge({ view, personalColor, narrow = false }: {
+export function WorkspaceTitleBadge({ view, personalColor, narrow = false, mobileFrameClassName }: {
   view: WorkspaceView
   personalColor: PersonalColor
   narrow?: boolean
+  mobileFrameClassName?: string
 }) {
   return (
-    <span role="img" aria-label={WORKSPACE_LABELS[view].name} className={narrow ? mobileBadgeLayout : titleBadgeLayout}>
-      {narrow ? <WorkspaceBadge view={view} personalColor={personalColor} /> : <TitleBadgeContent view={view} personalColor={personalColor} />}
+    <span
+      role="img"
+      aria-label={WORKSPACE_LABELS[view].name}
+      className={narrow ? `${mobileFrameClassName ?? mobileBadgeLayout} workspace-tone workspace-header-control` : titleBadgeLayout}
+      data-tone={narrow ? workspaceTone(view, personalColor) : undefined}
+    >
+      {narrow ? <WorkspaceBadge view={view} personalColor={personalColor} size="glyph" /> : <TitleBadgeContent view={view} personalColor={personalColor} />}
     </span>
   )
 }
@@ -269,7 +275,7 @@ export default function WorkspaceChooser({ narrow, mobileButtonClassName, shortc
         ref={triggerRef}
         type="button"
         className={`workspace-trigger hero-ui-fade-up motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)] ${narrow
-          ? `${mobileButtonClassName ?? mobileBadgeLayout} workspace-tone`
+          ? `${mobileButtonClassName ?? mobileBadgeLayout} workspace-tone workspace-header-control`
           : `${titleBadgeLayout} rounded-xl text-[var(--theme-text-subtle)] transition hover:text-[var(--theme-text-muted)]`
         }`}
         aria-haspopup={narrow ? 'dialog' : 'menu'}

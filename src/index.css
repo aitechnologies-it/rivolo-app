@@ -2527,12 +2527,20 @@ html[data-theme='dark'] .workspace-badge .ait-brain-light { display: none; }
   padding-inline: max(0.5rem, env(safe-area-inset-left), env(safe-area-inset-right));
 }
 
-.workspace-trigger[data-tone] {
-  border-color: color-mix(in srgb, var(--theme-border), var(--ws-ring) 40%);
+@media (max-width: 639px) {
+  .app-shell-top-header.mobile-workspace-header {
+    margin-top: 0;
+    margin-bottom: 1rem;
+  }
 }
 
-.workspace-trigger[data-tone][aria-expanded='true'] {
+.workspace-header-control {
+  border-color: var(--ws-ring);
   background-color: var(--ws-bg);
+}
+
+.workspace-trigger.workspace-header-control:is(:hover, [aria-expanded='true']) {
+  background-color: color-mix(in srgb, var(--ws-bg), var(--ws-ring) 24%);
 }
 
 .workspace-mobile-menu {

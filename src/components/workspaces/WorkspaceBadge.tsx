@@ -35,7 +35,7 @@ export default function WorkspaceBadge({ view, personalColor, size = 'trigger', 
   const artwork = view === 'team' ? 'ait' : undefined
   const dimension = size === 'trigger' ? 'h-[30px] w-[30px] text-[18px]' : 'h-7 w-7 text-[16px]'
   const shape = size === 'glyph'
-    ? 'workspace-header-glyph h-5 w-5 text-[17px]'
+    ? 'workspace-header-glyph h-6 w-6 text-xl'
     : `${dimension} rounded-full border border-[var(--ws-ring)] bg-[var(--ws-bg)]`
   return (
     <span
@@ -49,8 +49,8 @@ export default function WorkspaceBadge({ view, personalColor, size = 'trigger', 
         {view === 'team' && (artwork
           ? <>
               {/* The brand colours in light mode, the white mark in dark mode. */}
-              <img src="/ait-brain.svg" alt="" className={`ait-brain ait-brain-light ${size === 'option' ? 'h-[16px]' : 'h-[19px]'} w-auto`} />
-              <img src="/ait-brain-white.svg" alt="" className={`ait-brain ait-brain-white ${size === 'option' ? 'h-[15px]' : 'h-[18px]'} w-auto`} />
+              <img src="/ait-brain.svg" alt="" className={`ait-brain ait-brain-light ${size === 'glyph' ? 'h-[22px]' : size === 'trigger' ? 'h-[19px]' : 'h-[16px]'} w-auto`} />
+              <img src="/ait-brain-white.svg" alt="" className={`ait-brain ait-brain-white ${size === 'glyph' ? 'h-[22px]' : size === 'trigger' ? 'h-[18px]' : 'h-[15px]'} w-auto`} />
             </>
           : <TeamGlyph />)}
         {view === 'all' && <BlendGlyph />}
