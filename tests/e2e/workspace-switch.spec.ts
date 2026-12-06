@@ -225,13 +225,23 @@ test('Team header stays in place between the Timeline and Settings', async ({ pa
   expect(timelineBadge).not.toBeNull()
 
   const chooser = header.getByRole('button', { name: 'Change workspace · Team' })
+  const chooserFill = await chooser.evaluate((button) => getComputedStyle(button).backgroundColor)
+  const chooserBorder = await chooser.evaluate((button) => getComputedStyle(button).borderTopColor)
   if (isMobile) {
+    const help = header.getByRole('button', { name: 'Help and shortcuts' })
+    const helpButton = (await help.boundingBox())!
     const trigger = (await chooser.boundingBox())!
     const viewport = page.viewportSize()!
     expect(timelineWordmark!.x + timelineWordmark!.width / 2).toBeCloseTo(viewport.width / 2, 0)
     expect(trigger.x).toBeGreaterThan(timelineWordmark!.x + timelineWordmark!.width)
-    expect(trigger.width).toBeGreaterThanOrEqual(44)
-    expect(trigger.height).toBeGreaterThanOrEqual(44)
+    expect(trigger.width).toBe(helpButton.width)
+    expect(trigger.height).toBe(helpButton.height)
+    expect(trigger.y).toBeCloseTo(helpButton.y, 0)
+    expect(viewport.width - trigger.x - trigger.width).toBeCloseTo(helpButton.x, 0)
+    for (const property of ['border-radius', 'border-top-width', 'box-shadow']) {
+      await expect(chooser).toHaveCSS(property, await help.evaluate((button, name) => getComputedStyle(button).getPropertyValue(name), property))
+    }
+    await expect(chooser).not.toHaveCSS('background-color', await help.evaluate((button) => getComputedStyle(button).backgroundColor))
     await chooser.tap()
     const dialog = page.getByRole('dialog', { name: 'Switch workspace' })
     await expect(dialog.getByRole('menuitemradio', { name: /^Team/ })).toBeChecked()
@@ -262,12 +272,35 @@ test('Team header stays in place between the Timeline and Settings', async ({ pa
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
   expect(await wordmark.boundingBox()).toEqual(timelineWordmark)
   expect(await badge.boundingBox()).toEqual(timelineBadge)
+  if (isMobile) {
+    const indicator = header.getByRole('img', { name: 'Team', exact: true })
+    await expect(indicator).toHaveCSS('background-color', chooserFill)
+    await expect(indicator).toHaveCSS('border-top-color', chooserBorder)
+  }
   await expect(header.getByRole('img', { name: 'Team', exact: true })).toBeVisible()
   await expect(header.getByRole('button', { name: /^Change workspace/ })).toHaveCount(0)
 
   await header.getByRole('link', { name: 'Back', exact: true }).press('Enter')
   await expect(header.getByRole('button', { name: 'Change workspace · Team' })).toBeVisible()
   expect(await wordmark.boundingBox()).toEqual(timelineWordmark)
+
+  if (isMobile) {
+    await page.setViewportSize({ width: 660, height: 550 })
+    // Measure both headers at the top. Returning from Settings restores the
+    // timeline's scroll position, and resizing can keep that position.
+    const wideTimelineWordmark = await wordmark.evaluate((logo) => {
+      window.scrollTo({ top: 0, behavior: 'instant' })
+      const { x, y, width, height } = logo.getBoundingClientRect()
+      return { x, y, width, height }
+    })
+    await page.goto('/settings')
+    await expect(header.getByRole('img', { name: 'Team', exact: true })).toBeVisible()
+    expect(await wordmark.boundingBox()).toEqual(wideTimelineWordmark)
+    const back = (await header.getByRole('link', { name: 'Back', exact: true }).boundingBox())!
+    const indicator = (await header.getByRole('img', { name: 'Team', exact: true }).boundingBox())!
+    expect(back.height).toBe(indicator.height)
+    expect(back.y).toBeCloseTo(indicator.y, 0)
+  }
 })
 
 test('All shows Team authors on demand and refreshes background changes', async ({ page, isMobile }) => {
@@ -290,6 +323,14 @@ test('All shows Team authors on demand and refreshes background changes', async 
   await expect(page.getByText('Team note on 2026-11-24', { exact: true })).toBeVisible()
   await switchTo('Personal')
   await expect(page.getByText('Personal note on 2026-11-24', { exact: true })).toBeVisible()
+  const logo = page.getByRole('banner').getByRole('link', { name: 'Home', exact: true })
+  const personalHeader = await logo.boundingBox()
+  if (isMobile) {
+    // The browser can leave the timeline a few pixels down after returning from the editor.
+    await page.evaluate(() => window.scrollTo({ top: 16, behavior: 'instant' }))
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(16, 0)
+    expect((await logo.boundingBox())!.y).toBeCloseTo(personalHeader!.y, 0)
+  }
   await switchTo('All')
 
   const all = page.getByRole('region', { name: 'All workspaces, read-only timeline' })
@@ -300,6 +341,10 @@ test('All shows Team authors on demand and refreshes background changes', async 
   const openMobileMenu = () => page.getByRole('button', { name: 'Menu', exact: true }).tap()
   const closeMobileMenu = () => page.locator('.mobile-menu-scrim').tap({ position: { x: 20, y: 100 } })
   if (isMobile) {
+    expect((await logo.boundingBox())!.y).toBeCloseTo(personalHeader!.y, 0)
+    const menuButton = (await page.getByRole('button', { name: 'Menu', exact: true }).boundingBox())!
+    const helpButton = (await page.getByRole('button', { name: 'Help and shortcuts' }).boundingBox())!
+    expect(menuButton.x).toBeCloseTo(helpButton.x, 0)
     await expect(teamAuthor).toHaveCount(0)
     await openMobileMenu()
     await authors.tap()
@@ -332,6 +377,24 @@ test('All shows Team authors on demand and refreshes background changes', async 
   await expect(all.getByText('Team note on 2026-11-24')).toHaveCount(0)
   await expect(all.getByText('Personal note on 2026-11-24')).toBeVisible()
   await expect(chooser).toHaveAccessibleName('Change workspace · All')
+
+  if (isMobile) {
+    await page.setViewportSize({ width: 320, height: 430 })
+    const menu = (await page.getByRole('button', { name: 'Menu', exact: true }).boundingBox())!
+    const source = all.getByRole('button', { name: /^Open Team on / }).last()
+    const tapY = menu.y + menu.height / 2
+    await source.evaluate((button, y) => {
+      const rect = button.getBoundingClientRect()
+      window.scrollBy({ top: rect.top + rect.height / 2 - y, behavior: 'instant' })
+    }, tapY)
+    const sourceBox = (await source.boundingBox())!
+    expect(sourceBox.x).toBeGreaterThan(menu.x + menu.width)
+    expect(sourceBox.y + sourceBox.height / 2).toBeCloseTo(tapY, -1)
+    await page.touchscreen.tap(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2)
+    await expect(chooser).toHaveAccessibleName('Change workspace · Team')
+    await page.setViewportSize({ width: 320, height: 650 })
+    await switchTo('All')
+  }
 
   await page.goto('/settings?syncProvider=dropbox#settings-sync')
   const workspaces = page.getByRole('region', { name: 'Workspaces', exact: true })

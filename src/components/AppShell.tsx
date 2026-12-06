@@ -32,8 +32,11 @@ import { useDaysStore } from '../store/useDaysStore'
 import { useSyncStore } from '../store/useSyncStore'
 import { useUIStore } from '../store/useUIStore'
 
-const topIconButton =
-  'flex h-11 w-11 items-center justify-center rounded-full border border-[var(--theme-border)] bg-[var(--theme-surface)] text-[var(--theme-text-soft)] shadow-sm transition hover:border-[var(--theme-border-strong)] hover:bg-[var(--theme-hover)] sm:h-9 sm:w-9'
+const mobileHeaderIconFrame =
+  'flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--theme-border)] bg-[var(--theme-surface)] text-[var(--theme-text-soft)]'
+const mobileHeaderIconButton =
+  `${mobileHeaderIconFrame} shadow-sm transition hover:border-[var(--theme-border-strong)] hover:bg-[var(--theme-hover)]`
+const topIconButton = `${mobileHeaderIconButton} sm:h-9 sm:w-9`
 const trayIconButton =
   'flex h-11 w-11 items-center justify-center rounded-full border border-[var(--theme-border)] bg-[var(--theme-surface)] text-[var(--theme-text-soft)] shadow-sm transition hover:border-[var(--theme-border-strong)] hover:bg-[var(--theme-hover)] sm:h-10 sm:w-10'
 const backButtonClass =
@@ -537,6 +540,7 @@ export default function AppShell() {
     return () => { cancelled = true }
   }, [activeWorkspaceId, heroCheckWanted])
   const chooserOnHero = heroCheckWanted && heroCheck?.workspaceId === activeWorkspaceId && heroCheck.keep
+  const heroAlternateWorkspace = isMobileHome && chooserOnHero ? (workspaceView === 'team' ? 'personal' : 'team') : null
   const logoLink = (
     <NavLink
       to="/"
@@ -569,6 +573,7 @@ export default function AppShell() {
   const workspaceChooser = showWorkspaceChooser && (
     <WorkspaceChooser
       narrow={isNarrowViewportMode}
+      mobileButtonClassName={mobileHeaderIconButton}
       shortcutEnabled={!isWelcomeVisible || chooserOnHero}
       onMobileMenuOpenChange={setWorkspaceMobileMenuOpen}
     />
@@ -578,6 +583,7 @@ export default function AppShell() {
       view={workspaceView}
       personalColor={workspaceRegistry?.personalColor ?? 'green'}
       narrow={isNarrowViewportMode}
+      mobileFrameClassName={mobileHeaderIconFrame}
     />
   )
   const titleControl = !isNarrowViewportMode && (showWorkspaceChooser || showWorkspaceBadge) ? (
@@ -612,11 +618,11 @@ export default function AppShell() {
       />
       {!isMobileHome && (
         <header
-          className="app-shell-top-header app-shell-fixed-header-width app-shell-fixed-right-aware relative left-0 z-30 mx-auto mt-4 grid h-16 grid-cols-[1fr_auto_1fr] items-center px-2 sm:fixed sm:top-0 sm:mt-0 sm:px-0"
+          className={`app-shell-top-header app-shell-fixed-header-width app-shell-fixed-right-aware relative left-0 z-30 mx-auto mt-4 grid h-16 grid-cols-[1fr_auto_1fr] items-center px-2 sm:fixed sm:top-0 sm:mt-0 sm:px-0 ${isNarrowViewportMode && showWorkspaceBadge ? 'mobile-workspace-header mobile-shell-gutters' : ''}`}
         >
           <div className="relative z-10 flex items-center gap-2">
             {showBackButton && (
-              <NavLink to={backTarget} className={backButtonClass} aria-label="Back">
+              <NavLink to={backTarget} className={isNarrowViewportMode && showWorkspaceBadge ? mobileHeaderIconButton : backButtonClass} aria-label="Back">
                 <span
                   aria-hidden="true"
                   className="h-5 w-5 bg-current [mask-image:url('/caret-left.svg')] [mask-position:center] [mask-repeat:no-repeat] [mask-size:contain] [-webkit-mask-image:url('/caret-left.svg')] [-webkit-mask-position:center] [-webkit-mask-repeat:no-repeat] [-webkit-mask-size:contain]"
@@ -648,7 +654,7 @@ export default function AppShell() {
             {!isNarrowViewportMode && <div id="header-undo-slot" className="flex items-center" />}
           </div>
           {titleControl}
-          <div className={`relative z-10 flex items-center justify-end gap-1 sm:gap-2 ${isNarrowViewportMode && showWorkspaceBadge ? 'mobile-workspace-header-end' : ''}`}>
+          <div className="relative z-10 flex items-center justify-end gap-1 sm:gap-2">
             {showAttention && (
               <AttentionPopover
                 items={attentionItems}
@@ -695,27 +701,23 @@ export default function AppShell() {
         </header>
       )}
 
-      {/* Mobile home keeps the wordmark at the top; other controls live in the menu
-          beside the composer. Chat renders its own brand bar inside the overlay.
-          This fork keeps help on mobile: it holds the project hashtag guide. */}
+      {/* Keep the header in place through a small scroll near the top. The slot
+          still scrolls away with the timeline, and full-screen chat has its own bar. */}
       {showShellLogoHeader && (
-        <header className="app-shell-fixed-header-width relative left-0 z-30 mx-auto mt-4 grid h-16 grid-cols-[1fr_auto_1fr] items-center px-2">
-          <div className="relative z-10 flex items-center">
-            <ShortcutsPopover
-              shortcutsRef={shortcutsRef}
-              showShortcuts={showShortcuts}
-              onToggle={() => setShowShortcuts((prev) => !prev)}
-              buttonClassName={topIconButton}
-            />
-          </div>
-          {logoLink}
-          <div
-            className="workspace-title mobile-workspace-header-end flex justify-self-end"
-            data-keep-chooser={chooserOnHero ? 'true' : undefined}
-          >
-            {workspaceChooser}
-          </div>
-        </header>
+        <div className="relative z-30 h-20">
+          <header className="app-shell-fixed-header-width mobile-shell-gutters sticky top-0 mx-auto grid h-16 grid-cols-[1fr_auto_1fr] items-center">
+            <div className="relative z-10 flex items-center">
+              <ShortcutsPopover
+                shortcutsRef={shortcutsRef}
+                showShortcuts={showShortcuts}
+                onToggle={() => setShowShortcuts((prev) => !prev)}
+                buttonClassName={mobileHeaderIconButton}
+              />
+            </div>
+            {logoLink}
+            <div className="flex justify-self-end">{workspaceChooser}</div>
+          </header>
+        </div>
       )}
 
       {tabSync.databaseStale && (
@@ -767,7 +769,7 @@ export default function AppShell() {
         }`}
         style={isMobileHome ? { paddingBottom: 'var(--mobile-home-bottom-clearance)' } : undefined}
       >
-        <Outlet />
+        <Outlet context={heroAlternateWorkspace} />
       </main>
 
       <PageFind key={`${location.pathname}:${workspaceView}`} />
@@ -796,6 +798,7 @@ export default function AppShell() {
               readOnlyView={isAllView || workspaceSyncBlocked}
             />
           ) : null}
+          mobileMenuAtStart={isAllView}
           showVeil={!isAllView}
           showScrollToToday={showScrollToToday && !isMobileChatOverlayUp}
           showLauncherButtons={showLauncherButtons}

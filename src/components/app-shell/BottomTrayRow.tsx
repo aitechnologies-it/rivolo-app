@@ -9,6 +9,7 @@ type BottomTrayRowProps = {
   showLauncherButtons: boolean
   launcherSpread: boolean
   mobileMenu: ReactNode
+  mobileMenuAtStart?: boolean
   showScrollToToday: boolean
   onScrollToToday: () => void
   showVeil?: boolean
@@ -23,6 +24,7 @@ export default function BottomTrayRow({
   showLauncherButtons,
   launcherSpread,
   mobileMenu,
+  mobileMenuAtStart = false,
   showScrollToToday,
   onScrollToToday,
   showVeil = true,
@@ -54,7 +56,7 @@ export default function BottomTrayRow({
   const scrollToTodayButton = showScrollToToday ? (
     <button
       type="button"
-      className={`bottom-tray-scroll-today absolute ${scrollToTodayPositionClass} flex h-11 w-11 items-center justify-center rounded-full border border-[var(--theme-border)] bg-[var(--theme-surface)] shadow-sm transition hover:border-[var(--theme-border-strong)] hover:bg-[var(--theme-hover)] min-[700px]:h-10 min-[700px]:w-10`}
+      className={`bottom-tray-scroll-today pointer-events-auto absolute ${scrollToTodayPositionClass} flex h-11 w-11 items-center justify-center rounded-full border border-[var(--theme-border)] bg-[var(--theme-surface)] shadow-sm transition hover:border-[var(--theme-border-strong)] hover:bg-[var(--theme-hover)] min-[700px]:h-10 min-[700px]:w-10`}
       aria-label="Scroll to Today"
       title="Scroll to Today"
       onClick={onScrollToToday}
@@ -78,7 +80,7 @@ export default function BottomTrayRow({
         </>
       )}
 
-      <div className={`app-shell-fixed-right-aware app-shell-fixed-tray-width bottom-tray-row hero-ui-fade-down fixed left-0 z-30 mx-auto flex ${trayRowAlignmentClass} ${trayRowJustifyClass} gap-2 px-2 sm:gap-3 sm:px-0`}>
+      <div className={`app-shell-fixed-right-aware app-shell-fixed-tray-width bottom-tray-row hero-ui-fade-down fixed left-0 z-30 mx-auto flex ${trayRowAlignmentClass} ${trayRowJustifyClass} gap-2 px-2 sm:gap-3 sm:px-0 ${mobileMenuAtStart ? 'mobile-shell-gutters pointer-events-none' : ''}`}>
         {showLauncherButtons ? (
           // On desktop CSS lifts this pair out of the row and pins it to the
           // viewport centre, so a card opening never shifts the buttons.
@@ -115,7 +117,11 @@ export default function BottomTrayRow({
         */}
         <Fragment key="tray">{trayCenter}</Fragment>
 
-        {mobileMenu && <div className="bottom-tray-menu flex items-center self-stretch">{mobileMenu}</div>}
+        {mobileMenu && (
+          <div className={`bottom-tray-menu flex items-center self-stretch ${mobileMenuAtStart ? 'pointer-events-auto order-first' : ''}`}>
+            {mobileMenu}
+          </div>
+        )}
 
         {!launcherSpread && scrollToTodayButton}
       </div>

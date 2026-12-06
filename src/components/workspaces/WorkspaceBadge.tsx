@@ -26,7 +26,7 @@ const BlendGlyph = () => (
 type WorkspaceBadgeProps = {
   view: WorkspaceView
   personalColor: PersonalColor
-  size?: 'trigger' | 'option'
+  size?: 'trigger' | 'option' | 'glyph'
   animateKey?: string
 }
 
@@ -34,20 +34,23 @@ export default function WorkspaceBadge({ view, personalColor, size = 'trigger', 
   // Team carries the AIT artwork: branding follows the workspace.
   const artwork = view === 'team' ? 'ait' : undefined
   const dimension = size === 'trigger' ? 'h-[30px] w-[30px] text-[18px]' : 'h-7 w-7 text-[16px]'
+  const shape = size === 'glyph'
+    ? 'workspace-header-glyph h-6 w-6 text-xl'
+    : `${dimension} rounded-full border border-[var(--ws-ring)] bg-[var(--ws-bg)]`
   return (
     <span
       aria-hidden="true"
       data-tone={workspaceTone(view, personalColor)}
       data-artwork={artwork}
-      className={`workspace-tone workspace-badge grid shrink-0 place-items-center rounded-full border border-[var(--ws-ring)] bg-[var(--ws-bg)] text-[var(--ws-ink)] ${dimension}`}
+      className={`workspace-tone workspace-badge grid shrink-0 place-items-center text-[var(--ws-ink)] ${shape}`}
     >
       <span key={animateKey} className={`grid place-items-center ${animateKey ? 'workspace-badge-enter' : ''}`}>
         {view === 'personal' && <PersonGlyph />}
         {view === 'team' && (artwork
           ? <>
               {/* The brand colours in light mode, the white mark in dark mode. */}
-              <img src="/ait-brain.svg" alt="" className={`ait-brain ait-brain-light ${size === 'trigger' ? 'h-[19px]' : 'h-[16px]'} w-auto`} />
-              <img src="/ait-brain-white.svg" alt="" className={`ait-brain ait-brain-white ${size === 'trigger' ? 'h-[18px]' : 'h-[15px]'} w-auto`} />
+              <img src="/ait-brain.svg" alt="" className={`ait-brain ait-brain-light ${size === 'glyph' ? 'h-[22px]' : size === 'trigger' ? 'h-[19px]' : 'h-[16px]'} w-auto`} />
+              <img src="/ait-brain-white.svg" alt="" className={`ait-brain ait-brain-white ${size === 'glyph' ? 'h-[22px]' : size === 'trigger' ? 'h-[18px]' : 'h-[15px]'} w-auto`} />
             </>
           : <TeamGlyph />)}
         {view === 'all' && <BlendGlyph />}
