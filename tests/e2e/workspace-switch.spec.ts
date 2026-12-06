@@ -224,6 +224,34 @@ test('Team header stays in place between the Timeline and Settings', async ({ pa
   expect(timelineWordmark).not.toBeNull()
   expect(timelineBadge).not.toBeNull()
 
+  const chooser = header.getByRole('button', { name: 'Change workspace · Team' })
+  if (isMobile) {
+    const trigger = (await chooser.boundingBox())!
+    const viewport = page.viewportSize()!
+    expect(timelineWordmark!.x + timelineWordmark!.width / 2).toBeCloseTo(viewport.width / 2, 0)
+    expect(trigger.x).toBeGreaterThan(timelineWordmark!.x + timelineWordmark!.width)
+    expect(trigger.width).toBeGreaterThanOrEqual(44)
+    expect(trigger.height).toBeGreaterThanOrEqual(44)
+    await chooser.tap()
+    const dialog = page.getByRole('dialog', { name: 'Switch workspace' })
+    await expect(dialog.getByRole('menuitemradio', { name: /^Team/ })).toBeChecked()
+    const menu = (await dialog.boundingBox())!
+    expect(menu.x + menu.width).toBeCloseTo(trigger.x + trigger.width, 0)
+    expect(menu.y - (trigger.y + trigger.height)).toBeGreaterThan(0)
+    expect(menu.y - (trigger.y + trigger.height)).toBeLessThan(12)
+    expect(menu.width).toBeLessThan(viewport.width * 0.8)
+    await page.touchscreen.tap(12, Math.round(menu.y + menu.height + 16))
+    await expect(dialog).toHaveCount(0)
+    await expect(chooser).toBeFocused()
+  } else {
+    await chooser.press('ArrowDown')
+    const menu = page.getByRole('menu', { name: 'Switch workspace' })
+    await expect(menu.getByRole('menuitemradio', { name: /^Team/ })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+    await expect(chooser).toBeFocused()
+  }
+
   const settings = page.getByRole('link', { name: 'Settings', exact: true })
   if (isMobile) {
     await page.getByRole('button', { name: /^Menu(?:,|$)/ }).tap()

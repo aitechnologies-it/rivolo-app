@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { lockPageScroll } from '../../lib/pageScrollLock'
 import { isWorkspaceShortcut, WORKSPACE_LABELS, workspaceShortcutLabel } from '../../lib/workspacePresentation'
@@ -8,6 +8,7 @@ import WorkspaceBadge from './WorkspaceBadge'
 const VIEWS: WorkspaceView[] = ['personal', 'team', 'all']
 
 const titleBadgeLayout = 'relative z-10 inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 px-1.5'
+const mobileBadgeLayout = 'relative z-10 inline-flex h-11 w-11 items-center justify-center'
 
 function TitleBadgeContent({ view, personalColor, open }: {
   view: WorkspaceView
@@ -28,10 +29,14 @@ function TitleBadgeContent({ view, personalColor, open }: {
   )
 }
 
-export function WorkspaceTitleBadge({ view, personalColor }: { view: WorkspaceView; personalColor: PersonalColor }) {
+export function WorkspaceTitleBadge({ view, personalColor, narrow = false }: {
+  view: WorkspaceView
+  personalColor: PersonalColor
+  narrow?: boolean
+}) {
   return (
-    <span role="img" aria-label={WORKSPACE_LABELS[view].name} className={titleBadgeLayout}>
-      <TitleBadgeContent view={view} personalColor={personalColor} />
+    <span role="img" aria-label={WORKSPACE_LABELS[view].name} className={narrow ? mobileBadgeLayout : titleBadgeLayout}>
+      {narrow ? <WorkspaceBadge view={view} personalColor={personalColor} /> : <TitleBadgeContent view={view} personalColor={personalColor} />}
     </span>
   )
 }
@@ -40,11 +45,11 @@ type WorkspaceChooserProps = {
   narrow: boolean
   // The shortcut switches workspaces on the timeline.
   shortcutEnabled: boolean
-  // The phone sheet is modal: the shell makes the page behind it inert.
-  onSheetOpenChange?: (open: boolean) => void
+  // The shell makes the page behind the phone menu inert.
+  onMobileMenuOpenChange?: (open: boolean) => void
 }
 
-export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenChange }: WorkspaceChooserProps) {
+export default function WorkspaceChooser({ narrow, shortcutEnabled, onMobileMenuOpenChange }: WorkspaceChooserProps) {
   const status = useWorkspaceStore((state) => state.status)
   const view = useWorkspaceStore((state) => state.view)
   const registry = useWorkspaceStore((state) => state.registry)
@@ -81,11 +86,39 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
       : 'Could not switch workspace. Your notes are still open.')
   }, [close, selectView, view])
 
-  const sheetOpen = open && narrow
+  const mobileMenuOpen = open && narrow
+  useLayoutEffect(() => {
+    if (!mobileMenuOpen) return
+    onMobileMenuOpenChange?.(true)
+    return () => onMobileMenuOpenChange?.(false)
+  }, [mobileMenuOpen, onMobileMenuOpenChange])
+
+  useLayoutEffect(() => {
+    if (!mobileMenuOpen) return
+    const positionMenu = () => {
+      const trigger = triggerRef.current?.getBoundingClientRect()
+      const panel = panelRef.current
+      if (!trigger || !panel) return
+      panel.style.setProperty('--workspace-menu-top', `${trigger.bottom + 7}px`)
+      panel.style.setProperty('--workspace-menu-right', `${document.documentElement.clientWidth - trigger.right}px`)
+    }
+    positionMenu()
+    const viewport = window.visualViewport
+    window.addEventListener('resize', positionMenu)
+    window.addEventListener('scroll', positionMenu)
+    viewport?.addEventListener('resize', positionMenu)
+    viewport?.addEventListener('scroll', positionMenu)
+    return () => {
+      window.removeEventListener('resize', positionMenu)
+      window.removeEventListener('scroll', positionMenu)
+      viewport?.removeEventListener('resize', positionMenu)
+      viewport?.removeEventListener('scroll', positionMenu)
+    }
+  }, [mobileMenuOpen])
+
   useEffect(() => {
-    onSheetOpenChange?.(sheetOpen)
-    if (!sheetOpen) return
-    // A keyboard would cover the sheet; close it and hold the page still.
+    if (!mobileMenuOpen) return
+    // Close the keyboard and hold the page still while the menu is open.
     if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.cm-editor, #bottom-tray, input, textarea')) {
       document.activeElement.blur()
     }
@@ -98,9 +131,8 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
     return () => {
       document.removeEventListener('touchmove', preventBackgroundTouch)
       unlock()
-      onSheetOpenChange?.(false)
     }
-  }, [onSheetOpenChange, sheetOpen])
+  }, [mobileMenuOpen])
 
   // Handle shortcuts even if the editor still has focus after opening.
   useEffect(() => {
@@ -128,7 +160,7 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
     return () => cancelAnimationFrame(frame)
   }, [open, view])
 
-  // The desktop menu closes on an outside press; the phone sheet uses its scrim.
+  // The phone menu intercepts outside taps with the portal's backdrop.
   useEffect(() => {
     if (!open || narrow) return
     const handlePointerDown = (event: PointerEvent) => {
@@ -162,7 +194,7 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
         close(false)
         return
       }
-      // The sheet keeps focus inside it.
+      // The mobile dialog keeps focus inside it.
       const focusable = [...(panelRef.current?.querySelectorAll<HTMLElement>('button:not([disabled])') ?? [])]
       if (!focusable.length) return
       const first = focusable[0]
@@ -211,8 +243,10 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
             tabIndex={narrow || selected ? 0 : -1}
             disabled={switching}
             onClick={() => void choose(candidate)}
-            className={`grid min-h-12 w-full grid-cols-[auto_minmax(0,1fr)_1rem] items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)] ${
-              selected ? 'bg-[var(--theme-accent-soft)]' : 'hover:bg-[var(--theme-hover)]'
+            className={`grid min-h-12 w-full items-center rounded-xl py-1.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)] ${
+              narrow ? 'grid-cols-[auto_minmax(0,1fr)_0.75rem] gap-2 px-2' : 'grid-cols-[auto_minmax(0,1fr)_1rem] gap-2.5 px-2.5'
+            } ${
+                selected ? 'bg-[var(--theme-accent-soft)]' : 'hover:bg-[var(--theme-hover)]'
             }`}
           >
             <WorkspaceBadge view={candidate} personalColor={personalColor} size="option" />
@@ -233,11 +267,12 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
       <button
         ref={triggerRef}
         type="button"
-        className={`workspace-trigger hero-ui-fade-up ${titleBadgeLayout} rounded-xl motion-reduce:transition-none text-[var(--theme-text-subtle)] transition hover:text-[var(--theme-text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)]`}
+        className={`workspace-trigger hero-ui-fade-up ${narrow ? mobileBadgeLayout : titleBadgeLayout} rounded-xl motion-reduce:transition-none text-[var(--theme-text-subtle)] transition hover:text-[var(--theme-text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)] ${mobileMenuOpen ? 'bg-[var(--theme-hover)]' : ''}`}
         aria-haspopup={narrow ? 'dialog' : 'menu'}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={triggerLabel}
+        tabIndex={narrow ? 0 : undefined}
         title={`${triggerLabel} · ${shortcut} switches Personal and Team`}
         onClick={() => (open ? close(true) : setOpen(true))}
         onKeyDown={(event) => {
@@ -246,7 +281,9 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
           setOpen(true)
         }}
       >
-        <TitleBadgeContent view={view} personalColor={personalColor} open={open} />
+        {narrow ? <WorkspaceBadge view={view} personalColor={personalColor} animateKey={view} /> : (
+          <TitleBadgeContent view={view} personalColor={personalColor} open={open} />
+        )}
       </button>
       {open && !narrow && (
         <div
@@ -258,21 +295,18 @@ export default function WorkspaceChooser({ narrow, shortcutEnabled, onSheetOpenC
           {options}
         </div>
       )}
-      {open && narrow && createPortal(
+      {mobileMenuOpen && createPortal(
         <div className="fixed inset-x-0 top-0 z-[70]" style={{ bottom: 'var(--keyboard-offset, 0px)' }} onKeyDown={handlePanelKeyDown}>
-          <div className="mobile-menu-scrim workspace-scrim absolute inset-0 motion-reduce:animate-none" aria-hidden="true" onClick={() => close(true)} />
+          <div className="absolute inset-0" aria-hidden="true" onClick={() => close(true)} />
           <div
             ref={panelRef}
             id={panelId}
             role="dialog"
             aria-modal="true"
             aria-label="Switch workspace"
-            className="workspace-sheet absolute inset-x-0 bottom-0 rounded-t-3xl border-t border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-2 pt-2 shadow-[var(--theme-float-shadow)]"
+            className="workspace-mobile-menu absolute rounded-2xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] shadow-[var(--theme-float-shadow)]"
           >
-            <p className="px-2.5 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-[var(--theme-text-muted)]">
-              Workspace
-            </p>
-            {options}
+            <div className="max-h-[inherit] overflow-y-auto overscroll-contain p-1.5">{options}</div>
           </div>
         </div>,
         document.body,
