@@ -2523,17 +2523,36 @@ html[data-theme='dark'] .workspace-badge .ait-brain-light { display: none; }
 :root[data-animations='off'] .workspace-badge-enter { animation: none; }
 :root[data-animations='off'] .workspace-trigger,
 :root[data-animations='off'] .workspace-trigger * { transition: none; }
-:root[data-animations='off'] .workspace-scrim { animation: none; }
+.mobile-workspace-header-end {
+  margin-right: max(0.5rem, env(safe-area-inset-right));
+}
 
-.workspace-sheet {
-  padding-bottom: calc(env(safe-area-inset-bottom) + 0.75rem);
+.workspace-mobile-menu {
+  top: var(--workspace-menu-top);
+  right: var(--workspace-menu-right);
+  width: min(15.25rem, calc(100% - var(--workspace-menu-right) - max(1rem, env(safe-area-inset-left))));
+  max-height: max(0px, calc(100% - var(--workspace-menu-top) - max(0.5rem, env(safe-area-inset-bottom))));
+}
+
+.workspace-mobile-menu::before {
+  position: absolute;
+  top: -5px;
+  right: calc(1.375rem - 5px);
+  width: 9px;
+  height: 9px;
+  border-top: 1px solid var(--theme-border);
+  border-left: 1px solid var(--theme-border);
+  background: var(--theme-surface-elevated);
+  content: '';
+  transform: rotate(45deg);
+  pointer-events: none;
 }
 
 /* The hidden header wordmark on the hero stays out of the keyboard order;
    it keeps its box so the Start Today logo animation can measure it. */
 body[data-hero-ui='true'] .app-logo-link { visibility: hidden; }
 
-/* An empty workspace keeps the centred badge when the other one has notes,
+/* An empty workspace keeps the workspace badge when the other one has notes,
    so the hero is never a dead end; a first run shows the hero alone. */
 body[data-empty-state='true'] .workspace-title[data-keep-chooser='true'] .app-logo-link { display: none; }
 body[data-hero-ui='true'] .workspace-title[data-keep-chooser='true'] .workspace-trigger {
