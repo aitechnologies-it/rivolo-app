@@ -69,13 +69,14 @@ export default function Privacy() {
           <p>
             <span className="font-semibold text-slate-700">E) Optional Agent access</span>
             <br />
-            If you enable Agent access in Settings, Rivolo stores an encrypted copy of your cloud provider's refresh
+            If you enable Agent access, in Settings or by completing the first-run OneDrive setup, Rivolo stores an encrypted copy of your cloud provider's refresh
             credential in Cloudflare D1 along with the selected notebook and access records. When a connected agent requests
             a read or write, Rivolo's hosted Worker processes the note text and returns the requested data to the agent.
             D1 keeps access and write-operation records. The notebook files stay with your sync provider.
             Microsoft's Files.ReadWrite.All permission can reach files beyond the notebook, including files shared with you.
             The hosted Worker uses it to read and write days in the OneDrive folder saved in your Agent access profile.
             Agent-written lines can show your Microsoft display name to people with access to that notebook.
+            Turning Agent access off in Settings revokes that access.
           </p>
         </div>
 
