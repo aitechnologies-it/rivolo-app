@@ -5,14 +5,26 @@ import type { WorkspaceAgentCandidate } from './workspaceAgentAccess'
 // Settings. Only that sign-in writes the request, and only once per browser:
 // a later reconnect never re-enables what the user turned off.
 const PENDING_KEY = 'rivolo.agent-access.onboarding'
-const NOTICE_KEY = 'rivolo.agent-access.onboarding-notice'
-const REQUEST_TTL_MS = 14 * 24 * 60 * 60 * 1000
+const FAILURE_KEY = 'rivolo.agent-access.onboarding-failure'
+const DISMISSED_KEY = 'rivolo.agent-access.onboarding-failure-dismissed'
+// The daily folder normally exists after the first sync; a request older than
+// this no longer matches a sign-in the user remembers.
+const REQUEST_TTL_MS = 2 * 24 * 60 * 60 * 1000
 
 export const AGENT_ACCESS_ONBOARDING_EVENT = 'rivolo:agent-access-onboarding'
+export const AGENT_ACCESS_ONBOARDING_RETRY_EVENT = 'rivolo:agent-access-onboarding-retry'
 
 const storage = (): Storage | null => {
   try {
     return window.localStorage
+  } catch {
+    return null
+  }
+}
+
+const sessionStore = (): Storage | null => {
+  try {
+    return window.sessionStorage
   } catch {
     return null
   }
@@ -46,22 +58,46 @@ const removeItem = (key: string) => {
 const isRole = (value: unknown): value is AgentAccessWorkspaceRole =>
   value === 'personal' || value === 'team'
 
-const liveRoles = (value: unknown, startedAt: unknown): AgentAccessWorkspaceRole[] => {
-  if (!Array.isArray(value)) return []
-  const started = typeof startedAt === 'number' ? startedAt : 0
-  if (Date.now() - started > REQUEST_TTL_MS) return []
-  return [...new Set(value.filter(isRole))]
+const rolesFrom = (value: unknown): AgentAccessWorkspaceRole[] =>
+  Array.isArray(value) ? [...new Set(value.filter(isRole))] : []
+
+export type OnboardingRequest = {
+  roles: AgentAccessWorkspaceRole[]
+  startedAt: number
+  expired: boolean
 }
 
-const readPending = () => {
-  const value = readJson<{ roles?: unknown; startedAt?: unknown }>(PENDING_KEY)
-  const roles = liveRoles(value?.roles, value?.startedAt)
-  if (!roles.length) {
-    removeItem(PENDING_KEY)
-    return null
-  }
-  return { roles, startedAt: typeof value?.startedAt === 'number' ? value.startedAt : Date.now() }
+export type OnboardingFailure = {
+  roles: AgentAccessWorkspaceRole[]
+  code: string | null
+  message: string
+  at: number
 }
+
+// Records what the first-run sign-in set up, so the app can enable those
+// notebooks once their daily folder exists.
+export const requestOnboardingAgentAccess = (roles: AgentAccessWorkspaceRole[]) => {
+  const unique = rolesFrom(roles)
+  if (!unique.length) return
+  writeJson(PENDING_KEY, { roles: unique, startedAt: Date.now() })
+  removeItem(FAILURE_KEY)
+  try {
+    sessionStore()?.removeItem(DISMISSED_KEY)
+  } catch {
+    // Nothing else to clear.
+  }
+}
+
+export const onboardingRequest = (): OnboardingRequest | null => {
+  const value = readJson<{ roles?: unknown; startedAt?: unknown }>(PENDING_KEY)
+  const roles = rolesFrom(value?.roles)
+  if (!roles.length) return null
+  const startedAt = typeof value?.startedAt === 'number' ? value.startedAt : Date.now()
+  return { roles, startedAt, expired: Date.now() - startedAt > REQUEST_TTL_MS }
+}
+
+export const pendingOnboardingRoles = (): AgentAccessWorkspaceRole[] =>
+  onboardingRequest()?.roles ?? []
 
 export type OnboardingEnableSelection = {
   role: AgentAccessWorkspaceRole
@@ -72,78 +108,117 @@ export type OnboardingEnableSelection = {
 export type OnboardingEnablePlan = {
   enable: OnboardingEnableSelection[]
   waiting: AgentAccessWorkspaceRole[]
-  unavailable: AgentAccessWorkspaceRole[]
 }
 
-// Records what the first-run sign-in set up, so the app can enable those
-// notebooks once their daily folder exists.
-export const requestOnboardingAgentAccess = (roles: AgentAccessWorkspaceRole[]) => {
-  const unique = [...new Set(roles)]
-  if (!unique.length) return
-  writeJson(PENDING_KEY, { roles: unique, startedAt: Date.now() })
-  removeItem(NOTICE_KEY)
-}
-
-export const pendingOnboardingRoles = (): AgentAccessWorkspaceRole[] =>
-  readPending()?.roles ?? []
-
-// One pass over the roles the sign-in set up: ready notebooks are enabled now,
-// connected ones wait for their first sync, and unconnected ones are dropped.
+// A notebook that is not ready yet waits, including one whose connection has
+// expired: that is temporary and must not drop the request.
 export const planOnboardingAgentEnable = (
   roles: AgentAccessWorkspaceRole[],
   candidates: Record<AgentAccessWorkspaceRole, WorkspaceAgentCandidate>,
 ): OnboardingEnablePlan => {
-  const plan: OnboardingEnablePlan = { enable: [], waiting: [], unavailable: [] }
+  const plan: OnboardingEnablePlan = { enable: [], waiting: [] }
   for (const role of roles) {
     const candidate = candidates[role]
     if (candidate.ready && candidate.enableTarget) {
       plan.enable.push({ role, workspaceId: candidate.workspaceId, target: candidate.enableTarget })
-    } else if (candidate.connected) {
-      plan.waiting.push(role)
     } else {
-      plan.unavailable.push(role)
+      plan.waiting.push(role)
     }
   }
   return plan
 }
 
-// An enabled, unavailable or reconnect-blocked role is settled; only a role
-// still waiting for its notebook stays in the request.
+// An enabled or reported role is settled; only a role still waiting for its
+// notebook stays in the request.
 export const settleOnboardingAgentAccess = (roles: AgentAccessWorkspaceRole[]) => {
-  const pending = readPending()
-  if (!pending) return
+  const pending = readJson<{ roles?: unknown; startedAt?: unknown }>(PENDING_KEY)
+  const current = rolesFrom(pending?.roles)
+  if (!current.length) return
   const settled = new Set(roles)
-  const remaining = pending.roles.filter((role) => !settled.has(role))
+  const remaining = current.filter((role) => !settled.has(role))
   if (!remaining.length) {
     removeItem(PENDING_KEY)
     return
   }
-  writeJson(PENDING_KEY, { roles: remaining, startedAt: pending.startedAt })
+  writeJson(PENDING_KEY, {
+    roles: remaining,
+    startedAt: typeof pending?.startedAt === 'number' ? pending.startedAt : Date.now(),
+  })
 }
 
-// A manual opt-out cancels the request too, so a role still waiting for its
-// first sync is not enabled later.
+// The user turned access off: never enable these roles later.
 export const cancelOnboardingAgentAccess = (roles?: AgentAccessWorkspaceRole[]) => {
   if (roles) {
     settleOnboardingAgentAccess(roles)
     return
   }
   removeItem(PENDING_KEY)
+  removeItem(FAILURE_KEY)
+  try {
+    sessionStore()?.removeItem(DISMISSED_KEY)
+  } catch {
+    // Nothing else to clear.
+  }
 }
 
-// The notice keeps the enablement visible until the user answers it, instead
-// of a toast that can pass unnoticed.
-export const showOnboardingAgentNotice = (roles: AgentAccessWorkspaceRole[]) => {
-  const unique = [...new Set(roles)]
-  if (!unique.length) return
-  writeJson(NOTICE_KEY, { roles: unique, shownAt: Date.now() })
+// A failure is reported, not retried silently: the notice names the notebook
+// and offers a retry, and it returns on the next visit until resolved.
+export const failOnboardingAgentAccess = (failure: {
+  roles: AgentAccessWorkspaceRole[]
+  code?: string | null
+  message: string
+}) => {
+  const roles = rolesFrom(failure.roles)
+  if (!roles.length) return
+  writeJson(FAILURE_KEY, {
+    roles,
+    code: failure.code ?? null,
+    message: failure.message,
+    at: Date.now(),
+  })
+  try {
+    sessionStore()?.removeItem(DISMISSED_KEY)
+  } catch {
+    // Nothing else to clear.
+  }
 }
 
-export const onboardingAgentNoticeRoles = (): AgentAccessWorkspaceRole[] => {
-  const value = readJson<{ roles?: unknown; shownAt?: unknown }>(NOTICE_KEY)
-  const roles = liveRoles(value?.roles, value?.shownAt)
-  if (!roles.length) removeItem(NOTICE_KEY)
-  return roles
+export const onboardingAgentFailure = (): OnboardingFailure | null => {
+  const value = readJson<Partial<OnboardingFailure>>(FAILURE_KEY)
+  const roles = rolesFrom(value?.roles)
+  if (!roles.length || typeof value?.message !== 'string') return null
+  return {
+    roles,
+    code: typeof value.code === 'string' ? value.code : null,
+    message: value.message,
+    at: typeof value.at === 'number' ? value.at : Date.now(),
+  }
 }
 
-export const dismissOnboardingAgentNotice = () => removeItem(NOTICE_KEY)
+export const clearOnboardingAgentFailure = () => removeItem(FAILURE_KEY)
+
+export const dismissOnboardingAgentFailureForSession = () => {
+  try {
+    sessionStore()?.setItem(DISMISSED_KEY, '1')
+  } catch {
+    // The notice simply reappears.
+  }
+}
+
+export const onboardingAgentFailureDismissed = () => {
+  try {
+    return sessionStore()?.getItem(DISMISSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+// Retrying reopens the request for the failed notebooks.
+export const retryOnboardingAgentAccess = () => {
+  const failure = onboardingAgentFailure()
+  if (!failure) return
+  clearOnboardingAgentFailure()
+  requestOnboardingAgentAccess(failure.roles)
+  window.dispatchEvent(new Event(AGENT_ACCESS_ONBOARDING_RETRY_EVENT))
+  window.dispatchEvent(new Event(AGENT_ACCESS_ONBOARDING_EVENT))
+}

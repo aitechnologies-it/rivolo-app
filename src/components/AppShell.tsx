@@ -5,7 +5,7 @@ import MobileMenu from './app-shell/MobileMenu'
 import AttentionPopover from './app-shell/AttentionPopover'
 import ShortcutsPopover from './app-shell/ShortcutsPopover'
 import PageFind from './app-shell/PageFind'
-import AgentAccessOnNotice from './app-shell/AgentAccessOnNotice'
+import AgentAccessSetupFailedNotice from './app-shell/AgentAccessSetupFailedNotice'
 import { useOnboardingAgentAccess } from './app-shell/useOnboardingAgentAccess'
 import AppLogo from './AppLogo'
 
@@ -747,7 +747,7 @@ export default function AppShell() {
         </div>
       )}
 
-      <AgentAccessOnNotice />
+      <AgentAccessSetupFailedNotice />
 
       <main
         inert={tabSync.databaseStale || mobileMenuOpen}

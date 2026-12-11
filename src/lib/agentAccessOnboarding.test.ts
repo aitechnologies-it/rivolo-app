@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   cancelOnboardingAgentAccess,
-  dismissOnboardingAgentNotice,
-  onboardingAgentNoticeRoles,
+  clearOnboardingAgentFailure,
+  dismissOnboardingAgentFailureForSession,
+  failOnboardingAgentAccess,
+  onboardingAgentFailure,
+  onboardingAgentFailureDismissed,
+  onboardingRequest,
   pendingOnboardingRoles,
   planOnboardingAgentEnable,
   requestOnboardingAgentAccess,
   settleOnboardingAgentAccess,
-  showOnboardingAgentNotice,
 } from './agentAccessOnboarding'
 import type { WorkspaceAgentCandidate } from './workspaceAgentAccess'
 
@@ -36,6 +39,7 @@ const candidate = (
 describe('Agent access during first-run setup', () => {
   beforeEach(() => {
     window.localStorage.clear()
+    window.sessionStorage.clear()
     vi.useRealTimers()
   })
 
@@ -47,19 +51,17 @@ describe('Agent access during first-run setup', () => {
     requestOnboardingAgentAccess(['personal', 'team'])
     expect(pendingOnboardingRoles()).toEqual(['personal', 'team'])
 
-    // Team is still waiting for its first sync; Personal was enabled.
     settleOnboardingAgentAccess(['personal'])
     expect(pendingOnboardingRoles()).toEqual(['team'])
 
     settleOnboardingAgentAccess(['team'])
-    expect(pendingOnboardingRoles()).toEqual([])
+    expect(onboardingRequest()).toBeNull()
   })
 
-  it('enables ready notebooks, waits for connected ones, and drops unconnected ones', () => {
+  it('enables only ready notebooks and waits for the others', () => {
     const plan = planOnboardingAgentEnable(['personal', 'team'], {
       personal: candidate('personal'),
       team: candidate('team', {
-        connected: true,
         ready: false,
         enableTarget: null,
         dailyFolderId: null,
@@ -67,7 +69,6 @@ describe('Agent access during first-run setup', () => {
       }),
     })
 
-    // Personal is enabled alone; Team stays pending for a later visit.
     expect(plan.enable).toEqual([
       {
         role: 'personal',
@@ -76,48 +77,69 @@ describe('Agent access during first-run setup', () => {
       },
     ])
     expect(plan.waiting).toEqual(['team'])
-    expect(plan.unavailable).toEqual([])
 
-    const unconnected = planOnboardingAgentEnable(['team'], {
+    // A disconnected workspace may simply have an expired sign-in: it waits
+    // instead of dropping the request.
+    const disconnected = planOnboardingAgentEnable(['team'], {
       personal: candidate('personal'),
       team: candidate('team', { connected: false, ready: false, enableTarget: null }),
     })
-    expect(unconnected.unavailable).toEqual(['team'])
+    expect(disconnected.enable).toEqual([])
+    expect(disconnected.waiting).toEqual(['team'])
+  })
+
+  it('reports a request older than two days as expired and keeps its roles', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-01T09:00:00.000Z'))
+    requestOnboardingAgentAccess(['personal'])
+
+    vi.setSystemTime(new Date('2026-12-02T09:00:00.000Z'))
+    expect(onboardingRequest()?.expired).toBe(false)
+
+    vi.setSystemTime(new Date('2026-12-04T09:00:01.000Z'))
+    const expired = onboardingRequest()
+    expect(expired?.expired).toBe(true)
+    // The owner of the request decides what to report; nothing is dropped here.
+    expect(expired?.roles).toEqual(['personal'])
+  })
+
+  it('stores a failure until it is cleared or retried', () => {
+    requestOnboardingAgentAccess(['personal', 'team'])
+    failOnboardingAgentAccess({
+      roles: ['team'],
+      code: 'AUTH_REQUIRED',
+      message: 'Reconnect OneDrive to finish turning on Agent access.',
+    })
+
+    expect(onboardingAgentFailure()).toMatchObject({
+      roles: ['team'],
+      code: 'AUTH_REQUIRED',
+      message: 'Reconnect OneDrive to finish turning on Agent access.',
+    })
+
+    dismissOnboardingAgentFailureForSession()
+    expect(onboardingAgentFailureDismissed()).toBe(true)
+    // Hiding it for the session keeps the record for Settings and the next visit.
+    expect(onboardingAgentFailure()).not.toBeNull()
+
+    clearOnboardingAgentFailure()
+    expect(onboardingAgentFailure()).toBeNull()
+
+    failOnboardingAgentAccess({ roles: ['team'], message: 'The request did not complete.' })
+    requestOnboardingAgentAccess(['team'])
+    expect(onboardingAgentFailure()).toBeNull()
+    expect(onboardingAgentFailureDismissed()).toBe(false)
   })
 
   it('stops waiting for a notebook the user turned off in Settings', () => {
     requestOnboardingAgentAccess(['personal', 'team'])
 
-    // Removing one notebook cancels only that role; the other keeps waiting.
     cancelOnboardingAgentAccess(['personal'])
     expect(pendingOnboardingRoles()).toEqual(['team'])
 
+    failOnboardingAgentAccess({ roles: ['team'], message: 'The request did not complete.' })
     cancelOnboardingAgentAccess()
     expect(pendingOnboardingRoles()).toEqual([])
-  })
-
-  it('ignores a request older than two weeks', () => {    vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-12-01T09:00:00.000Z'))
-    requestOnboardingAgentAccess(['personal'])
-
-    vi.setSystemTime(new Date('2026-12-20T09:00:00.000Z'))
-    expect(pendingOnboardingRoles()).toEqual([])
-    expect(window.localStorage.getItem('rivolo.agent-access.onboarding')).toBeNull()
-  })
-
-  it('shows the notice once per enable until the user answers it', () => {
-    requestOnboardingAgentAccess(['personal'])
-    expect(onboardingAgentNoticeRoles()).toEqual([])
-
-    showOnboardingAgentNotice(['personal'])
-    expect(onboardingAgentNoticeRoles()).toEqual(['personal'])
-
-    dismissOnboardingAgentNotice()
-    expect(onboardingAgentNoticeRoles()).toEqual([])
-
-    // A new first-run sign-in replaces the previous notice state.
-    showOnboardingAgentNotice(['team'])
-    requestOnboardingAgentAccess(['personal'])
-    expect(onboardingAgentNoticeRoles()).toEqual([])
+    expect(onboardingAgentFailure()).toBeNull()
   })
 })

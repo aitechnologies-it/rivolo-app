@@ -76,7 +76,7 @@ export default function Privacy() {
             Microsoft's Files.ReadWrite.All permission can reach files beyond the notebook, including files shared with you.
             The hosted Worker uses it to read and write days in the OneDrive folder saved in your Agent access profile.
             Agent-written lines can show your Microsoft display name to people with access to that notebook.
-            Turning Agent access off, in Settings or from the notice shown after setup, revokes that access.
+            Turning Agent access off in Settings revokes that access.
           </p>
         </div>
 

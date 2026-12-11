@@ -1535,6 +1535,7 @@ export default function Timeline() {
     busy: setupBusy,
     error: setupError,
     onConnect: handleConnectOneDrive,
+    disclosure: 'Setup also turns on Agent access, so agents you authorize can read and write these notebooks. Turn it off any time in Settings.',
   } : null
 
   const handleEmptyCta = useCallback(() => {
