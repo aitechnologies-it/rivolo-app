@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  AGENT_ACCESS_ONBOARDING_RETRY_EVENT,
   cancelOnboardingAgentAccess,
   clearOnboardingAgentFailure,
   dismissOnboardingAgentFailureForSession,
@@ -10,6 +11,7 @@ import {
   pendingOnboardingRoles,
   planOnboardingAgentEnable,
   requestOnboardingAgentAccess,
+  retryOnboardingAgentAccess,
   settleOnboardingAgentAccess,
 } from './agentAccessOnboarding'
 import type { WorkspaceAgentCandidate } from './workspaceAgentAccess'
@@ -129,6 +131,28 @@ describe('Agent access during first-run setup', () => {
     requestOnboardingAgentAccess(['team'])
     expect(onboardingAgentFailure()).toBeNull()
     expect(onboardingAgentFailureDismissed()).toBe(false)
+  })
+
+  it('a retry after a reload reopens the request and clears the failure', () => {
+    requestOnboardingAgentAccess(['personal'])
+    // The first visit settled the role after a reconnect failure, so the next
+    // visit has no pending request when the card is shown.
+    settleOnboardingAgentAccess(['personal'])
+    failOnboardingAgentAccess({
+      roles: ['personal'],
+      code: 'AUTH_REQUIRED',
+      message: 'Reconnect OneDrive, then try again.',
+    })
+    const seen: string[] = []
+    const listener = (event: Event) => { seen.push(event.type) }
+    window.addEventListener(AGENT_ACCESS_ONBOARDING_RETRY_EVENT, listener)
+
+    retryOnboardingAgentAccess()
+
+    window.removeEventListener(AGENT_ACCESS_ONBOARDING_RETRY_EVENT, listener)
+    expect(pendingOnboardingRoles()).toEqual(['personal'])
+    expect(onboardingAgentFailure()).toBeNull()
+    expect(seen).toContain(AGENT_ACCESS_ONBOARDING_RETRY_EVENT)
   })
 
   it('stops waiting for a notebook the user turned off in Settings', () => {

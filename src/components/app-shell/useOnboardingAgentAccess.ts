@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import {
   AgentAccessRequestError,
   commitAgentAccessSetup,
@@ -38,31 +38,40 @@ type NavigatorWithLocks = Navigator & {
 }
 
 // One enable per browser, even across tabs: a second run would overwrite the
-// setup transaction of the first.
+// setup transaction of the first. False means another run holds the lock.
 const withOnboardingLock = async (run: () => Promise<void>) => {
   const locks = (navigator as NavigatorWithLocks).locks
   if (!locks?.request) {
     await run()
-    return
+    return true
   }
+  let ran = false
   await locks.request(LOCK_NAME, { ifAvailable: true }, async (lock) => {
     if (!lock) return
+    ran = true
     await run()
   })
+  return ran
 }
 
-const isReconnectCode = (error: unknown) =>
-  error instanceof AgentAccessRequestError &&
-  (error.code === 'AUTH_REQUIRED' || error.code === 'AUTH_RECONNECT')
-
-const failureFor = (error: unknown, roles: OnboardingEnableSelection['role'][]) => {
-  if (isReconnectCode(error)) {
-    return { roles, code: 'AUTH_REQUIRED', message: 'Reconnect OneDrive to finish turning on Agent access.' }
+// Copy the app owns, keyed by code: the server messages describe the Settings
+// flow, not this card. null means a transient transport error.
+const failureCopy = (error: unknown) => {
+  if (!(error instanceof AgentAccessRequestError)) return null
+  switch (error.code) {
+    case 'AUTH_REQUIRED':
+    case 'AUTH_RECONNECT':
+      return { code: 'AUTH_REQUIRED', message: 'Reconnect OneDrive, then try again.' }
+    case 'DUPLICATE_TARGET':
+      return {
+        code: 'DUPLICATE_TARGET',
+        message: 'Personal and Team point to the same notebook. Choose another folder in Settings.',
+      }
+    case 'SETUP_EXPIRED':
+      return { code: 'SETUP_EXPIRED', message: 'The setup expired. Try again.' }
+    default:
+      return { code: error.code, message: 'The request did not complete. Try again.' }
   }
-  if (error instanceof AgentAccessRequestError) {
-    return { roles, code: error.code, message: error.message }
-  }
-  return { roles, code: null, message: 'The request did not complete.' }
 }
 
 const enableSelections = async (selections: OnboardingEnableSelection[]) => {
@@ -87,6 +96,15 @@ const enableSelections = async (selections: OnboardingEnableSelection[]) => {
 export const useOnboardingAgentAccess = () => {
   const registry = useWorkspaceStore((state) => state.registry)
   const ready = useWorkspaceStore((state) => state.status) === 'ready'
+  // Retrying after a reload must start a run even though no request is
+  // pending yet, so the listener lives outside the run effect.
+  const [retryTick, setRetryTick] = useState(0)
+
+  useEffect(() => {
+    const retry = () => setRetryTick((tick) => tick + 1)
+    window.addEventListener(AGENT_ACCESS_ONBOARDING_RETRY_EVENT, retry)
+    return () => window.removeEventListener(AGENT_ACCESS_ONBOARDING_RETRY_EVENT, retry)
+  }, [])
 
   useEffect(() => {
     if (!fixedWorkspacesEnabled() || !ready || !registry) return
@@ -112,7 +130,7 @@ export const useOnboardingAgentAccess = () => {
         return
       }
       attempts += 1
-      await withOnboardingLock(async () => {
+      const ran = await withOnboardingLock(async () => {
         if (cancelled) return
         const request = onboardingRequest()
         if (!request) return
@@ -120,16 +138,14 @@ export const useOnboardingAgentAccess = () => {
         if (cancelled) return
         const plan = planOnboardingAgentEnable(request.roles, candidates)
         if (request.expired) {
-          // The folder never appeared. Report only the notebooks that were
-          // connected; one that was never signed in is cancelled by the setup.
-          const connected = request.roles.filter((role) => candidates[role].connected)
-          if (connected.length) {
-            failOnboardingAgentAccess({
-              roles: connected,
-              code: 'TIMEOUT',
-              message: 'The notebook folder was not ready in time.',
-            })
-          }
+          const connected = request.roles.some((role) => candidates[role].connected)
+          failOnboardingAgentAccess({
+            roles: request.roles,
+            code: connected ? 'TIMEOUT' : 'AUTH_REQUIRED',
+            message: connected
+              ? 'Setup didn’t finish in time. Try again.'
+              : 'Reconnect OneDrive, then try again.',
+          })
           settleOnboardingAgentAccess(request.roles)
           announce()
           return
@@ -156,7 +172,13 @@ export const useOnboardingAgentAccess = () => {
           await enableSelections(plan.enable)
         } catch (error) {
           if (cancelled) return
-          failOnboardingAgentAccess(failureFor(error, plan.enable.map((selection) => selection.role)))
+          const failure = failureCopy(error)
+          if (!failure) {
+            // Transport failure: keep the request and try again later.
+            schedule()
+            return
+          }
+          failOnboardingAgentAccess({ ...failure, roles: plan.enable.map((selection) => selection.role) })
           settleOnboardingAgentAccess(plan.enable.map((selection) => selection.role))
           announce()
           return
@@ -171,20 +193,14 @@ export const useOnboardingAgentAccess = () => {
         }
         settleOnboardingAgentAccess(plan.enable.map((selection) => selection.role))
       })
+      // Another run holds the lock; this tab tries again on the next tick.
+      if (!ran) schedule()
     }
 
-    const retry = () => {
-      attempts = 0
-      window.clearTimeout(timer)
-      void attempt()
-    }
-
-    window.addEventListener(AGENT_ACCESS_ONBOARDING_RETRY_EVENT, retry)
     void attempt()
     return () => {
       cancelled = true
       window.clearTimeout(timer)
-      window.removeEventListener(AGENT_ACCESS_ONBOARDING_RETRY_EVENT, retry)
     }
-  }, [ready, registry])
+  }, [ready, registry, retryTick])
 }

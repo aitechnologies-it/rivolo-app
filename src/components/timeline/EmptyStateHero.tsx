@@ -84,7 +84,7 @@ export default function EmptyStateHero({
             {oneDriveSetup.busy ? 'Opening Microsoft sign-in…' : 'Connect OneDrive'}
           </button>
           {setupNote && <p className="max-w-xs text-sm text-slate-500">{setupNote}</p>}
-          {oneDriveSetup.disclosure && <p className="max-w-xs text-xs text-slate-400">{oneDriveSetup.disclosure}</p>}
+          {oneDriveSetup.disclosure && <p className="max-w-sm text-sm text-slate-500">{oneDriveSetup.disclosure}</p>}
           {requireConnection && (
             <Link
               className="inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-[var(--theme-accent-text)] transition hover:bg-[rgb(var(--theme-accent-rgb)/0.10)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--theme-accent-rgb)/0.42)]"

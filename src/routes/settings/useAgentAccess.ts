@@ -13,7 +13,7 @@ import {
   type AgentAccessWorkspaceRole,
 } from '../../lib/agentAccess'
 import type { SyncProviderId } from '../../lib/syncState'
-import { cancelOnboardingAgentAccess } from '../../lib/agentAccessOnboarding'
+import { cancelOnboardingAgentAccess, clearOnboardingAgentFailure } from '../../lib/agentAccessOnboarding'
 import { retireAgentAccessWorkspaceMarker } from '../../lib/workspaceRuntime'
 
 export type AgentAccessSafetyResult =
@@ -183,6 +183,7 @@ export const useAgentAccess = (online: boolean) => {
     try {
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
       const status = await enableAgentAccessRequest(target, timeZone, workspaceId)
+      clearOnboardingAgentFailure()
       setView(statusToView(status, 'Agent access enabled.'))
       return true
     } catch (error) {
@@ -238,6 +239,7 @@ export const useAgentAccess = (online: boolean) => {
         }
       }
       const committed = await commitAgentAccessSetup(started.transactionId)
+      clearOnboardingAgentFailure()
       setView(
         statusToView(
           committed,

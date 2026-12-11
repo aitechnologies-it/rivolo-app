@@ -24,9 +24,10 @@ Settled with the owner on 11 December 2026:
 4. Existing Agent access is never replaced from onboarding: the hook reads `/api/mcp/status` first and settles the request if access is already on.
 5. When every pending role is ready, the notebooks are enabled through the staged setup (`startAgentAccessSetup` → `stageAgentAccessTarget` → `commitAgentAccessSetup`), even for one notebook, so a later run cannot replace an existing profile.
 6. If the user turns access off while the request is in flight, the hook re-reads the request after the commit and disables the access it just created.
-7. A failure is recorded (`failOnboardingAgentAccess`) and stays until resolved. A revoked grant and a notebook that never became ready within the window are failures too; a transient network error leaves the request for the next attempt.
-8. `AgentAccessSetupFailedNotice` shows the failure with **Try again** or **Reconnect**, and **Hide** for the session. The record survives hiding, so it returns on the next visit.
-9. `Privacy.tsx` section E names first-run setup as an activation path and Settings as the place to turn it off.
+7. A failure is recorded (`failOnboardingAgentAccess`) and stays until resolved. A revoked grant and a notebook that never became ready within the window are failures too; a transient network error or a busy Web Lock leaves the request for the next attempt.
+8. `AgentAccessSetupFailedNotice` names the notebook, uses copy the app owns per error code, and offers **Try again** — plus **Reconnect** for a revoked grant, and **Settings** instead of a retry for two notebooks on the same folder. The retry listener lives outside the run effect, so it works on the visit after the failure too. **Hide** lasts for the session; a non-retryable cause hides permanently.
+9. Reconnecting in Settings and enabling access there clears the failure, so the card does not outlive a manual fix.
+10. `Privacy.tsx` section E names first-run setup as an activation path and Settings as the place to turn it off.
 
 ## Scope
 

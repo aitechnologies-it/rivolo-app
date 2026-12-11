@@ -6,6 +6,7 @@ import {
   dismissOnboardingAgentFailureForSession,
   onboardingAgentFailure,
   onboardingAgentFailureDismissed,
+  clearOnboardingAgentFailure,
   retryOnboardingAgentAccess,
   type OnboardingFailure,
 } from '../../lib/agentAccessOnboarding'
@@ -42,9 +43,12 @@ export default function AgentAccessSetupFailedNotice() {
   if (!failure) return null
 
   const reconnect = failure.code === 'AUTH_REQUIRED' || failure.code === 'AUTH_RECONNECT'
+  // A duplicate target needs a folder change in Settings; retrying would loop.
+  const retryable = failure.code !== 'DUPLICATE_TARGET'
 
   const hide = () => {
-    dismissOnboardingAgentFailureForSession()
+    if (retryable) dismissOnboardingAgentFailureForSession()
+    else clearOnboardingAgentFailure()
     setFailure(null)
   }
 
@@ -61,15 +65,16 @@ export default function AgentAccessSetupFailedNotice() {
           </p>
           <p className="mt-1 text-sm leading-5">{failure.message}</p>
         </div>
-        <div className="flex shrink-0 flex-row items-center gap-2">
-          {reconnect ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {reconnect && (
             <Link
               to="/settings#settings-sync"
-              className="inline-flex min-h-11 flex-1 items-center justify-center whitespace-nowrap rounded-full border border-[var(--theme-warning-border)] bg-[var(--theme-surface)] px-4 text-sm font-semibold text-[var(--theme-warning-text)] shadow-sm transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)] focus-visible:ring-offset-2 sm:flex-none"
+              className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-full px-3 text-sm font-semibold text-[var(--theme-warning-text)] underline-offset-4 transition hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)] focus-visible:ring-offset-2"
             >
               Reconnect
             </Link>
-          ) : (
+          )}
+          {retryable ? (
             <button
               type="button"
               className="inline-flex min-h-11 flex-1 items-center justify-center whitespace-nowrap rounded-full border border-[var(--theme-warning-border)] bg-[var(--theme-surface)] px-4 text-sm font-semibold text-[var(--theme-warning-text)] shadow-sm transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)] focus-visible:ring-offset-2 sm:flex-none"
@@ -77,6 +82,13 @@ export default function AgentAccessSetupFailedNotice() {
             >
               Try again
             </button>
+          ) : (
+            <Link
+              to="/settings#settings-sync"
+              className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-full border border-[var(--theme-warning-border)] bg-[var(--theme-surface)] px-4 text-sm font-semibold text-[var(--theme-warning-text)] shadow-sm transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)] focus-visible:ring-offset-2 sm:flex-none"
+            >
+              Settings
+            </Link>
           )}
           <button
             type="button"
