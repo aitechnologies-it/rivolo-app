@@ -1,4 +1,5 @@
 import { teamNotebookDefault } from './deploymentPolicy'
+import type { AgentAccessWorkspaceRole } from './agentAccess'
 import { DEFAULT_ONEDRIVE_PATH } from './oneDriveGraphApi'
 import { workspaceIdForRole } from './workspaceRegistry'
 import { getWorkspaceProviders, useWorkspaceStore } from './workspaceRuntime'
@@ -95,6 +96,17 @@ const matchingRequest = (oauthState: string | null) => {
 // Whether this sign-in is the first-run setup the Timeline started, read
 // before completion clears it.
 export const isOneDriveSetupSignIn = (oauthState: string | null) => matchingRequest(oauthState) !== null
+
+// The workspaces this first-run sign-in sets up, for the Agent access request
+// that runs once their daily folder exists.
+export const oneDriveSetupRoles = (oauthState: string | null): AgentAccessWorkspaceRole[] => {
+  const request = matchingRequest(oauthState)
+  if (!request) return []
+  return [
+    ...(request.personalId ? ['personal' as const] : []),
+    ...(request.team ? ['team' as const] : []),
+  ]
+}
 
 // The requested workspaces other than the one that signed in, with the
 // folder each syncs.

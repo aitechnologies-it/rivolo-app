@@ -30,7 +30,7 @@ const load = async () => {
 
 it('binds Team to the shared folder with the account that signed in for Personal', async () => {
   vi.stubEnv('VITE_TEAM_ONEDRIVE_FOLDER', 'https://contoso-my.sharepoint.com/:f:/g/personal/team/rivolo')
-  const { planOneDriveSetup, finishOneDriveSetup, oneDriveSetupConnections, getWorkspaceProviders, personalId, teamId } = await load()
+  const { planOneDriveSetup, finishOneDriveSetup, oneDriveSetupConnections, oneDriveSetupRoles, getWorkspaceProviders, personalId, teamId } = await load()
 
   expect(await planOneDriveSetup()).toEqual({
     personalId,
@@ -42,6 +42,9 @@ it('binds Team to the shared folder with the account that signed in for Personal
   // The exchange gives Team its own copy of the sign-in, only for this sign-in.
   expect(await oneDriveSetupConnections(personalId, 'hero-state')).toEqual([teamId])
   expect(await oneDriveSetupConnections(personalId, 'other-state')).toEqual([])
+  // The Agent access request covers exactly the workspaces this sign-in sets up.
+  expect(oneDriveSetupRoles('hero-state')).toEqual(['personal', 'team'])
+  expect(oneDriveSetupRoles('other-state')).toEqual([])
   // Started from Team's screen, the sign-in runs in Team and Personal gets the copy.
   expect(await oneDriveSetupConnections(teamId, 'hero-state')).toEqual([personalId])
   const personal = getWorkspaceProviders(personalId)
