@@ -19,9 +19,8 @@ const roleList = (roles: AgentAccessWorkspaceRole[]) => {
   return `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`
 }
 
-// Agent access is turned on without a Settings visit, and the first-run setup
-// says so. Only a failure needs attention here; it stays until resolved or
-// hidden for this session.
+// Agent access is turned on without a Settings visit. Only a failure needs
+// attention here; it stays until resolved or hidden for this session.
 export default function AgentAccessSetupFailedNotice() {
   const [failure, setFailure] = useState<OnboardingFailure | null>(() =>
     onboardingAgentFailureDismissed() ? null : onboardingAgentFailure(),
