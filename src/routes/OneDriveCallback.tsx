@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { getPendingAuthWorkspaceId } from '../lib/workspaceProviders'
-import { discardOneDriveSetup, finishOneDriveSetup, isOneDriveSetupSignIn, oneDriveSetupConnections } from '../lib/workspaceSetup'
+import { discardOneDriveSetup, finishOneDriveSetup, isOneDriveSetupSignIn, oneDriveSetupConnections, oneDriveSetupRoles } from '../lib/workspaceSetup'
+import { requestOnboardingAgentAccess } from '../lib/agentAccessOnboarding'
 import { getWorkspaceProviders, isActiveWorkspace, openWorkspaceForCallback, settingsPathForCallback } from '../lib/workspaceRuntime'
 import { useOneDriveStore } from '../store/useOneDriveStore'
 import { useSyncStore } from '../store/useSyncStore'
@@ -31,6 +32,7 @@ export default function OneDriveCallback() {
       try {
         // The Timeline's first-run setup opens the notebook it set up. A
         // sign-in from Settings returns there and leaves the Timeline as it was.
+        const setupRoles = oneDriveSetupRoles(state)
         const settingsPath = isOneDriveSetupSignIn(state) ? null : await settingsPathForCallback(workspaceId)
         if (!settingsPath) await openWorkspaceForCallback(workspaceId)
         // First-run setup also gives Team its own copy of this sign-in.
@@ -46,6 +48,9 @@ export default function OneDriveCallback() {
         }
         // The first-run setup returns to the timeline; Settings otherwise.
         const fromSetup = await finishOneDriveSetup(workspaceId, state, signIn.alsoConnected)
+        // First-run only: Agent access turns on once the daily folder exists,
+        // and a later reconnect never repeats this.
+        if (fromSetup) requestOnboardingAgentAccess(setupRoles)
         setStatus('OneDrive connected. Redirecting...')
         navigate(fromSetup || !settingsPath ? '/' : settingsPath, { replace: true })
       } catch (err) {

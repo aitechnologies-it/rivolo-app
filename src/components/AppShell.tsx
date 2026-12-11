@@ -5,6 +5,8 @@ import MobileMenu from './app-shell/MobileMenu'
 import AttentionPopover from './app-shell/AttentionPopover'
 import ShortcutsPopover from './app-shell/ShortcutsPopover'
 import PageFind from './app-shell/PageFind'
+import AgentAccessSetupFailedNotice from './app-shell/AgentAccessSetupFailedNotice'
+import { useOnboardingAgentAccess } from './app-shell/useOnboardingAgentAccess'
 import AppLogo from './AppLogo'
 
 const DISCONNECTED_SYNC_STATUS = { connected: false, targetName: null, localDirty: false }
@@ -89,6 +91,7 @@ export default function AppShell() {
   useEffect(() => {
     void initializeWorkspaces()
   }, [initializeWorkspaces])
+  useOnboardingAgentAccess()
   const [showShortcuts, setShowShortcuts] = useState(false)
   const [isScrolled, setIsScrolled] = useState(false)
   const [showScrollToToday, setShowScrollToToday] = useState(false)
@@ -759,6 +762,8 @@ export default function AppShell() {
           </div>
         </div>
       )}
+
+      <AgentAccessSetupFailedNotice />
 
       <main
         inert={tabSync.databaseStale || mobileMenuOpen}

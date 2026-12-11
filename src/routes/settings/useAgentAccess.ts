@@ -13,6 +13,7 @@ import {
   type AgentAccessWorkspaceRole,
 } from '../../lib/agentAccess'
 import type { SyncProviderId } from '../../lib/syncState'
+import { cancelOnboardingAgentAccess, clearOnboardingAgentFailure } from '../../lib/agentAccessOnboarding'
 import { retireAgentAccessWorkspaceMarker } from '../../lib/workspaceRuntime'
 
 export type AgentAccessSafetyResult =
@@ -182,6 +183,7 @@ export const useAgentAccess = (online: boolean) => {
     try {
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
       const status = await enableAgentAccessRequest(target, timeZone, workspaceId)
+      clearOnboardingAgentFailure()
       setView(statusToView(status, 'Agent access enabled.'))
       return true
     } catch (error) {
@@ -237,6 +239,7 @@ export const useAgentAccess = (online: boolean) => {
         }
       }
       const committed = await commitAgentAccessSetup(started.transactionId)
+      clearOnboardingAgentFailure()
       setView(
         statusToView(
           committed,
@@ -280,6 +283,9 @@ export const useAgentAccess = (online: boolean) => {
     setSetupFailure(null)
     try {
       await disableAgentAccessRequest()
+      // Turning access off in Settings also cancels a first-run request that is
+      // still waiting for another notebook's first sync.
+      cancelOnboardingAgentAccess()
       setView({
         state: 'disabled',
         profile: null,
@@ -321,6 +327,7 @@ export const useAgentAccess = (online: boolean) => {
     setSetupFailure(null)
     try {
       const next = await disableAgentAccessRequest(role)
+      cancelOnboardingAgentAccess([role])
       const roleLabel = role === 'team' ? 'Team' : 'Personal'
       setView(
         statusToView(
