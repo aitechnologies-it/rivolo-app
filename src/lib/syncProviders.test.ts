@@ -153,6 +153,19 @@ describe.each(['dropbox', 'google-drive'] as const)('%s persisted sync boundary'
     expect(await storage.settings.getJsonSetting(`${provider}.state`)).toMatchObject({ localDirty: true })
   })
 
+  it('shares concurrent token refreshes and allows a new attempt after a failed refresh', async () => {
+    const { cloud } = await createCloud(provider, storage)
+    const getToken = provider === 'dropbox'
+      ? (await import('./dropboxAuth')).getDropboxAccessToken
+      : (await import('./googleDriveAuth')).getGoogleDriveAccessToken
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('Offline'))
+    const attempts = await Promise.allSettled([getToken(true), getToken(true)])
+    expect(attempts.map(result => result.status)).toEqual(['rejected', 'rejected'])
+    expect(await Promise.all([getToken(true), getToken(), getToken(true)])).toEqual(Array(3).fill(`${provider}-token-1`))
+    expect(cloud.tokens).toBe(1)
+    expect(await getToken(true)).toBe(`${provider}-token-2`)
+  })
+
   it('delivers the provider-specific bearer token and refreshes once after a real 401', async () => {
     await storage.repository.saveDay('2026-06-21', 'local edit')
     const { adapter, cloud } = await createCloud(provider, storage)

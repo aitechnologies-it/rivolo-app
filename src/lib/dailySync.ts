@@ -308,6 +308,9 @@ export const createDailySync = <File extends DailyRemoteFile>(
           { type: 'day-changed', dayId: id, item: result.ref, revision: result.revision })
         try {
           await assertDayUnchanged(target, id, change.revision)
+          // The upload checkpoint already includes this exact baseline,
+          // local revision and outbox event. Only a merge needs another save.
+          if (localText === merged) return { uploaded, applied }
           if (!local || decodeNotebookDay(merged, id).contentMd !== local.contentMd || decodeNotebookDay(merged, id).humanTitle !== local.humanTitle) {
             appliedRevision = await applyDay(target, id, merged, change.revision, { ...stored, item: result.ref, eTag: result.revision, baseline: merged, uploadedHash: hash, deleted: false, pending: null }, backup)
             applied = true
@@ -359,22 +362,46 @@ export const createDailySync = <File extends DailyRemoteFile>(
     if (attention && !uploaded && !applied) throw new DailyPushError(attention)
     return uploaded || applied ? { status: 'pushed', ...(applied ? { localUpdated: true } : {}), ...(attention ? { attention } : {}) } : { status: 'clean' }
   }
+  // Keep only a cost hint from the last successful listing, never file
+  // metadata. Graph lists each folder separately. The other APIs page the
+  // entire notebook. Small batches stay on parallel direct lookups.
+  let lastListing: { key: string; threshold: number } | undefined
+  const listRemote = async (target: NotebookTarget) => {
+    // If a listing fails, the next targeted retry goes back to direct reads.
+    lastListing = undefined
+    const files = await driver.inventory(target.folder)
+    let requests = 1 + Math.max(1, Math.ceil(files.size / 1000))
+    if (driver.provider === 'onedrive') {
+      const ids = [...files.keys()]
+      requests = 1 + new Set(ids.map(id => id.slice(0, 4))).size + new Set(ids.map(id => id.slice(0, 7))).size
+    }
+    lastListing = { key: targetKey(target), threshold: Math.max(8, requests * 2) }
+    return files
+  }
+
   const pullDailyNotebook = async (target: NotebookTarget, options: SyncPullOptions = {}) => {
     const deferred = deferredFor(target)
     const ids = options.dayIds
     const drafts = options.force ? new Set(getPendingEditorDayIds()) : undefined
     const revisions = options.force ? await snapshotDayRevisions() : undefined
     const guard = { revisions, drafts, skipDirty: options.skipDirty }
-    // During catch-up, check for pending writes before contacting the provider.
-    // A failed day's metadata lookup (e.g. duplicate files) must not reject
-    // the whole batch. Undefined lets reconcileDay look up each clean day.
     let inventory: Map<string, File | null | undefined>
-    if (ids) {
-      const requested = [...new Set([...ids, ...deferred])]
-      inventory = new Map(await Promise.all(requested.map(async (id) =>
-        [id, options.skipDirty ? undefined : await driver.stat(target.folder, id)] as const)))
+    if (!ids) {
+      inventory = await listRemote(target)
     } else {
-      inventory = await driver.inventory(target.folder)
+      const requested = [...new Set([...ids, ...deferred])]
+      if (options.skipDirty) {
+        // Reconcile individually after checking for pending writes. A failed
+        // lookup must not block other days during error recovery.
+        inventory = new Map(requested.map(id => [id, undefined]))
+      } else if (lastListing?.key === targetKey(target) && requested.length >= lastListing.threshold) {
+        const files = await listRemote(target)
+        // Keep the scope of the notification. A missing entry is undefined
+        // so reconcileDay checks the path directly before inferring deletion.
+        inventory = new Map(requested.map(id => [id, files.get(id)]))
+      } else {
+        inventory = new Map(await Promise.all(requested.map(async id => [id, await driver.stat(target.folder, id)] as const)))
+      }
     }
     const stored = new Set(ids ? [] : await listDailyStateIds(target))
     // Missing entries are checked individually by ID inside reconcileDay. This

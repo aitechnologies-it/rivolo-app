@@ -1,21 +1,14 @@
 import { redirectToProviderSignIn } from './providerSignInRedirect'
 import { getOneDriveState, updateOneDriveState } from './oneDriveState'
-import { createAuthorizedFetch, parseApiError } from './syncAuth'
+import { createAccessTokenCache, createAuthorizedFetch, parseApiError, type TokenPayload } from './syncAuth'
 import { lazy } from './lazy'
 import { LEGACY_WORKSPACE_ID } from './workspaceIds'
 import { connectionHeaders, connectionSlot } from './connectionSlot'
-import { createSignInAccountCheck } from './signInAccountCheck'
 
 const ONEDRIVE_AUTH = 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'
 const ONEDRIVE_API = 'https://graph.microsoft.com/v1.0'
 const ONEDRIVE_SCOPE = 'offline_access User.Read Files.ReadWrite.All'
 const ONEDRIVE_OAUTH_STORAGE = 'onedrive.oauth'
-const ACCESS_TOKEN_REFRESH_BUFFER = 60_000
-
-type TokenPayload = {
-  accessToken: string
-  expiresAt: number
-}
 
 type ExchangePayload = TokenPayload & { alsoConnected?: string[] }
 
@@ -154,33 +147,12 @@ export type OneDriveAuthState = {
 // Each workspace has its own Microsoft sign-in, so its own access token cache
 // and one refresh at a time.
 export const createOneDriveAuth = ({ getOneDriveState, updateOneDriveState }: OneDriveAuthState, workspaceId?: string) => {
-  let memoryToken: TokenPayload | null = null
-  let tokenRefresh: Promise<string> | null = null
-  const checkAccount = createSignInAccountCheck({
+  const { getAccessToken: getOneDriveAccessToken, setToken } = createAccessTokenCache('onedrive', workspaceId, {
     label: 'OneDrive',
     recordedAccount: async () => (await getOneDriveState()).accountId,
     accountOf: async (accessToken) => (await fetchOneDriveAccount(accessToken)).id,
     disconnect: () => updateOneDriveState({ connected: false }),
   })
-
-  const refreshOneDriveAccessToken = async () => {
-    const response = await fetch('/api/onedrive/token', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'X-Requested-With': 'XmlHttpRequest', ...connectionHeaders(workspaceId) },
-    })
-    if (!response.ok) {
-      if (response.status === 401) {
-        memoryToken = null
-        await updateOneDriveState({ connected: false })
-      }
-      throw await parseApiError(response, 'OneDrive authorization failed.')
-    }
-    const token = (await response.json()) as TokenPayload
-    await checkAccount(token.accessToken)
-    memoryToken = token
-    return memoryToken.accessToken
-  }
 
   const disconnectOneDriveAuth = async () => {
     try {
@@ -190,7 +162,7 @@ export const createOneDriveAuth = ({ getOneDriveState, updateOneDriveState }: On
         headers: { 'X-Requested-With': 'XmlHttpRequest', ...connectionHeaders(workspaceId) },
       }).catch(() => undefined)
     } finally {
-      memoryToken = null
+      setToken(null)
     }
   }
 
@@ -209,7 +181,7 @@ export const createOneDriveAuth = ({ getOneDriveState, updateOneDriveState }: On
 
     const { alsoConnected: slots = [], ...token } = await exchangeAuthorizationCode(code, oauthSession.codeVerifier, workspaceId, alsoConnect)
     const alsoConnected = alsoConnect.filter((id) => slots.includes(connectionSlot(id)))
-    memoryToken = token
+    setToken(token)
     const previous = await getOneDriveState()
     await updateOneDriveState({ connected: true })
     try {
@@ -227,21 +199,6 @@ export const createOneDriveAuth = ({ getOneDriveState, updateOneDriveState }: On
       await updateOneDriveState({ accountId: null, folderId: null, migrationStatus: 'pending', migrationMessage: 'Reconnect OneDrive to verify the Microsoft account before syncing.' })
       return { account: null, alsoConnected }
     }
-  }
-
-  const getOneDriveAccessToken = async (forceRefresh = false) => {
-    if (
-      !forceRefresh &&
-      memoryToken &&
-      Date.now() < memoryToken.expiresAt - ACCESS_TOKEN_REFRESH_BUFFER
-    ) {
-      return memoryToken.accessToken
-    }
-    // Requests that start together share one refresh instead of each rotating
-    // the refresh cookie.
-    tokenRefresh ??= refreshOneDriveAccessToken()
-      .finally(() => { tokenRefresh = null })
-    return tokenRefresh
   }
 
   const isOneDriveConnected = async () => {

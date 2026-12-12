@@ -562,8 +562,9 @@ it.each(['dropbox', 'google-drive'] as const)('preserves post-cutover legacy edi
 // The shared engine owns forced replacement and file identity across deletion.
 // Exercise both daily protocols with the real journal and persisted backups.
 describe.each(['dropbox', 'google-drive'] as const)('%s daily recovery', (provider) => {
-  const start = async () => {
+  const start = async (archive?: string) => {
     const cloud = makeCloud(provider)
+    if (archive) cloud.changeOriginal(archive)
     vi.stubGlobal('fetch', cloud.fetch)
     await storage.settings.setJsonSetting('sync.state', { activeProvider: provider })
     await storage.settings.setJsonSetting(`${provider}.state`, {
@@ -574,6 +575,43 @@ describe.each(['dropbox', 'google-drive'] as const)('%s daily recovery', (provid
     await sync.migrateActiveNotebook()
     return { cloud, sync }
   }
+
+  it('batches a burst without applying unrelated changes or trusting a missing listing entry', async () => {
+    const ids = Array.from({ length: 10 }, (_, i) => `2026-11-${String(i + 1).padStart(2, '0')}`)
+    const { cloud, sync } = await start(ids.map(id => day(id, 'Before')).join('\n\n'))
+    const dayIds = ids.slice(1)
+    cloud.reviseDay(ids[0], day(ids[0], 'Outside the batch'))
+    cloud.fetch.mockClear()
+    await sync.pullFromSync({ dayIds })
+    expect(cloud.fetch).toHaveBeenCalledTimes(2)
+    expect((await storage.repository.getDay(ids[0]))?.contentMd).toBe('Before')
+
+    cloud.reviseDay(ids[1], day(ids[1], 'Changed'))
+    cloud.trashDay(ids[2])
+    cloud.fetch.mockClear()
+    await sync.pullFromSync({ dayIds })
+    expect((await storage.repository.getDay(ids[1]))?.contentMd).toBe('Changed')
+    expect(await storage.repository.getDay(ids[2])).toBeFalsy()
+    expect(cloud.fetch.mock.calls.some(([input, init]) => provider === 'dropbox'
+      ? String(init?.body).includes(ids[2]) : new URL(String(input)).searchParams.get('q')?.includes(ids[2]))).toBe(true)
+    expect((await storage.repository.getDay(ids[0]))?.contentMd).toBe('Before')
+  })
+
+  it('rejects a changed migration target during download even with the archive cached', async () => {
+    const { cloud, sync } = await start()
+    const key = `${provider}.dailyNotebook`
+    const migration = (await storage.settings.getJsonSetting<{ target: { generation: number } }>(key))!
+    cloud.reviseDay(today, day(today, 'Wrong target'))
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (/alt=media|\/download$/.test(String(input))) {
+        migration.target.generation++
+        await storage.settings.setJsonSetting(key, migration)
+      }
+      return cloud.fetch(input, init)
+    })
+    await expect(sync.pullFromSync({ dayIds: [today] })).rejects.toThrow('changed during sync')
+    expect((await storage.repository.getDay(today))?.contentMd).toBe('First')
+  })
 
   it('recreates a missing cloud day when keeping this device’s days', async () => {
     const { cloud, sync } = await start()
