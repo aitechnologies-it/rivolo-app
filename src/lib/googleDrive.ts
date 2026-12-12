@@ -9,7 +9,7 @@ import {
   getGoogleDrivePath,
   updateGoogleDriveState,
 } from './googleDriveState'
-import type { GoogleDriveState } from './googleDriveState'
+import type { DriveUploadCheck, GoogleDriveState } from './googleDriveState'
 import { createCloudDailyNotebook, type CloudDailyStorage } from './cloudDailyNotebook'
 import { lazy } from './lazy'
 import { createGoogleDriveDailyRemote } from './googleDriveDailyRemote'
@@ -195,36 +195,50 @@ export const createGoogleDrive = (deps: GoogleDriveProviderDeps) => {
 
   type DriveRevision = { id: string; modifiedTime?: string }
 
-  const findConcurrentDriveRevision = async (
-    fileId: string,
-    previousHeadRevisionId: string | undefined,
-    nextHeadRevisionId: string | undefined,
-  ) => {
-    if (!previousHeadRevisionId || !nextHeadRevisionId) return null
-
-    try {
-      const params = new URLSearchParams({ pageSize: '1000', fields: 'revisions(id,modifiedTime)' })
-      const response = await authorizedGoogleDriveFetch(
-        `${DRIVE_API}/files/${encodeURIComponent(fileId)}/revisions?${params}`,
-      )
-      if (!response.ok) return null
-      const payload = (await response.json()) as { revisions?: DriveRevision[]; nextPageToken?: string }
-      if (payload.nextPageToken) return null
-      const revisions = payload.revisions ?? []
-      if (revisions.some((revision) => !revision.modifiedTime)) return null
-      const orderedRevisions = [...revisions].sort((left, right) =>
-        left.modifiedTime!.localeCompare(right.modifiedTime!),
-      )
-      const previousIndex = orderedRevisions.findIndex((revision) => revision.id === previousHeadRevisionId)
-      const nextIndex = orderedRevisions.findIndex((revision) => revision.id === nextHeadRevisionId)
-      if (previousIndex === -1 || nextIndex === -1 || Math.abs(previousIndex - nextIndex) <= 1) {
-        return null
+  // null means verified adjacent heads. An unavailable or ambiguous history
+  // must leave the upload pending, including across a browser restart.
+  const findConcurrentDriveRevision = async (check: DriveUploadCheck) => {
+    let uploaded = check.uploaded
+    if (!uploaded) {
+      const current = await fetchDriveFile(check.fileId)
+      if (current?.version === check.version) uploaded = current.headRevisionId
+    }
+    if (!uploaded) throw new Error('Missing uploaded revision.')
+    if (uploaded === check.previous) {
+      // A provider can reuse a revision for an identical upload.
+      if (await hashSyncContent(await downloadDriveFile(check.fileId)) !== check.hash) {
+        throw new Error('Unconfirmed upload content.')
       }
-
-      return orderedRevisions[nextIndex + Math.sign(previousIndex - nextIndex)]?.id ?? null
-    } catch {
       return null
     }
+    const params = new URLSearchParams({ pageSize: '1000', fields: 'nextPageToken,revisions(id,modifiedTime)' })
+    const seen = new Set<string>()
+    const revisions: DriveRevision[] = []
+    for (;;) {
+      const response = await authorizedGoogleDriveFetch(
+        `${DRIVE_API}/files/${encodeURIComponent(check.fileId)}/revisions?${params}`,
+      )
+      if (!response.ok) throw new Error('Revision listing failed.')
+      const page = await response.json() as { revisions?: DriveRevision[]; nextPageToken?: string }
+      if (!Array.isArray(page.revisions)) throw new Error('Incomplete revision listing.')
+      revisions.push(...page.revisions)
+      const token = page.nextPageToken
+      if (!token) break
+      if (typeof token !== 'string' || seen.has(token)) throw new Error('Invalid revision page.')
+      seen.add(token)
+      params.set('pageToken', token)
+    }
+    if (revisions.some((r) => !r.id || !r.modifiedTime || !Number.isFinite(Date.parse(r.modifiedTime)))) {
+      throw new Error('Incomplete revision history.')
+    }
+    revisions.sort((a, b) => Date.parse(a.modifiedTime!) - Date.parse(b.modifiedTime!))
+    const before = revisions.findIndex((r) => r.id === check.previous)
+    const after = revisions.findIndex((r) => r.id === uploaded)
+    if (before < 0 || after <= before || revisions.some((r, i) =>
+      i > 0 && i >= before && i <= after + 1 && Date.parse(r.modifiedTime!) === Date.parse(revisions[i - 1].modifiedTime!))) {
+      throw new Error('Ambiguous revision order.')
+    }
+    return after === before + 1 ? null : revisions[after - 1].id
   }
 
   const recoverConcurrentDriveRevision = async (fileId: string, revisionId: string) => {
@@ -238,6 +252,25 @@ export const createGoogleDrive = (deps: GoogleDriveProviderDeps) => {
     } catch {
       return false
     }
+  }
+
+  const verifyUpload = async (check: DriveUploadCheck) => {
+    let conflict: string | null
+    try {
+      conflict = await findConcurrentDriveRevision(check)
+    } catch {
+      return { status: 'pushed' as const, attention: 'Google Drive received the upload. Sync will retry checking its version history.' }
+    }
+    const recovered = conflict && await recoverConcurrentDriveRevision(check.fileId, conflict)
+    await finalizeGoogleDrivePushState(check.fileId, check.version, check.localRevision, check.hash)
+    return conflict
+      ? {
+          status: 'pushed' as const,
+          attention: recovered
+            ? 'Google Drive changed while uploading. A local backup of the remote conflict was saved.'
+            : 'Google Drive changed while uploading. The conflict could not be backed up automatically.',
+        }
+      : { status: 'pushed' as const }
   }
 
   const createDriveFile = async (fileName: string, folderId: string, content: string) => {
@@ -344,6 +377,7 @@ export const createGoogleDrive = (deps: GoogleDriveProviderDeps) => {
     await disconnectGoogleDriveAuth({ keepGrant: options?.keepGrant })
     await updateGoogleDriveState({
       connected: false,
+      pendingUploadCheck: undefined,
       fileId: null,
       folderId: null,
       lastRemoteVersion: null,
@@ -418,6 +452,13 @@ export const createGoogleDrive = (deps: GoogleDriveProviderDeps) => {
     const target = await dailyGoogleDrive.getTarget(dailyContext(state))
     if (target) return dailyGoogleDrive.push(target, force)
     if (!state.connected) throw new Error('Google Drive not connected.')
+    const pending = state.pendingUploadCheck
+    if (pending && !force) {
+      if (pending.accountId !== state.accountId || pending.fileId !== state.fileId) {
+        throw new Error('Reconnect the Google Drive account used for the pending upload.')
+      }
+      return verifyUpload(pending)
+    }
     if (!state.localDirty && !force && !state.lastRemoteVersion) {
       return { status: 'clean' as const }
     }
@@ -463,32 +504,25 @@ export const createGoogleDrive = (deps: GoogleDriveProviderDeps) => {
       return { status: 'clean' as const }
     }
 
-    let uploaded: DriveFile
     if (metadata) {
+      if (!metadata.headRevisionId) throw new Error('Google Drive could not verify the current revision. Retry before uploading.')
       const { file } = await ensureInRivoloFolder(metadata, state, folderId)
-      uploaded = await updateDriveFile(file, content)
-    } else {
-      uploaded = await createDriveFile(
-        state.fileName || DEFAULT_GOOGLE_DRIVE_FILE_NAME,
-        folderId ?? (await resolveFolderId(state)),
-        content,
-      )
+      const uploaded = await updateDriveFile(file, content)
+      const check: DriveUploadCheck = {
+        fileId: uploaded.id, accountId: state.accountId, version: uploaded.version,
+        previous: metadata.headRevisionId, uploaded: uploaded.headRevisionId,
+        localRevision: state.localRevision, hash: contentHash,
+      }
+      await updateGoogleDriveState({ fileId: uploaded.id, localDirty: true, pendingUploadCheck: check })
+      return verifyUpload(check)
     }
-    const concurrentRevisionId = metadata
-      ? await findConcurrentDriveRevision(metadata.id, metadata.headRevisionId, uploaded.headRevisionId)
-      : null
-    const recoveredConflict = concurrentRevisionId
-      ? await recoverConcurrentDriveRevision(uploaded.id, concurrentRevisionId)
-      : false
+    const uploaded = await createDriveFile(
+      state.fileName || DEFAULT_GOOGLE_DRIVE_FILE_NAME,
+      folderId ?? (await resolveFolderId(state)),
+      content,
+    )
     await finalizeGoogleDrivePushState(uploaded.id, uploaded.version, state.localRevision, contentHash)
-    return concurrentRevisionId
-      ? {
-          status: 'pushed' as const,
-          attention: recoveredConflict
-            ? 'Google Drive changed while uploading. A local backup of the remote conflict was saved.'
-            : 'Google Drive changed while uploading. The conflict could not be backed up automatically.',
-        }
-      : { status: 'pushed' as const }
+    return { status: 'pushed' as const }
   }
 
   const googleDriveProvider = {

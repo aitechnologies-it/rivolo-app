@@ -238,10 +238,17 @@ export const createDailyEvents = (deps: DailyEventsDeps) => {
     return response
   }
   let dailyPublishing = false
+  let queuedFlush: (() => Promise<void>) | undefined
   let dailyRetry: ReturnType<typeof setTimeout> | undefined
   let dailyFailures = 0
   const flushDailyEvents = async (target: NotebookTarget, ungatedGuard: (target: NotebookTarget) => Promise<void>) => {
-    if (dailyPublishing || !navigator.onLine) return
+    if (!navigator.onLine) return
+    if (dailyPublishing) {
+      // The current publisher may already have taken its snapshot. Retain
+      // the newest request with its own account and target guard.
+      queuedFlush = () => flushDailyEvents(target, ungatedGuard)
+      return
+    }
     const guard = gated(ungatedGuard)
     dailyPublishing = true
     clearTimeout(dailyRetry)
@@ -274,7 +281,13 @@ export const createDailyEvents = (deps: DailyEventsDeps) => {
         await guard(target)
         dailyRetry = setTimeout(() => { void flushDailyEvents(target, ungatedGuard) }, Math.max((error as { retryMs?: number }).retryMs ?? 0, Math.min(60_000, 1000 * 2 ** Math.min(++dailyFailures, 6))))
       } catch { /* A different account/target must never publish this outbox. */ }
-    } finally { dailyPublishing = false }
+    } finally {
+      dailyPublishing = false
+      const next = queuedFlush
+      queuedFlush = undefined
+      // A scheduled retry reads the whole outbox, including later entries.
+      if (next && !dailyRetry) await next()
+    }
   }
   const startDailyOneDriveEvents = (target: NotebookTarget, onChanged: (event?: DailyEvent) => void, onError: (message: string) => void, onReady?: () => void) =>
     startOneDriveEvents(target.folder, onChanged, onError, { target, onReady })

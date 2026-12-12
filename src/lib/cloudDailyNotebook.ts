@@ -277,7 +277,7 @@ export function createCloudDailyNotebook<File extends DailyRemoteFile, State ext
     startEvents: (target: NotebookTarget, onChanged: Parameters<typeof startCloudDailyEvents>[2],
       onError: (message: string) => void, onReady: () => void) => startCloudDailyEvents(target, assertTarget, onChanged, onError, onReady),
     pull: async (target: NotebookTarget, options: SyncPullOptions) => {
-      const imported = !options.dayIds && !options.force && (await readMigration())?.complete && await importLegacyEdits(target)
+      const imported = !options.skipDirty && !options.dayIds && !options.force && (await readMigration())?.complete && await importLegacyEdits(target)
       const result = await engine.pullDailyNotebook(target, options)
       if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') void flushDailyEvents(target, assertTarget)
       return imported ? { ...result, status: 'pulled' as const } : result

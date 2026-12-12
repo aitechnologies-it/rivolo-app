@@ -222,3 +222,20 @@ describe('Dropbox protocol-specific conflict', () => {
     expect(await storage.settings.getJsonSetting('dropbox.state')).toMatchObject({ localDirty: true, lastRemoteRev: 'rev-1' })
   })
 })
+
+it('protects another writer who creates the Dropbox notebook after the initial lookup', async () => {
+  await storage.repository.saveDay('2026-06-21', 'Mine')
+  const { adapter, cloud, state, fetchMock } = await createCloud('dropbox', storage)
+  await state({ lastRemoteRev: null })
+  cloud.exists = false
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/files/upload')) {
+      cloud.exists = true
+      cloud.content = archive('Another writer')
+    }
+    return fetchMock(input, init)
+  })
+  expect(await adapter.push()).toEqual({ status: 'blocked', reason: 'remote_changed' })
+  expect(cloud.content).toBe(archive('Another writer'))
+  expect(await adapter.getStatus()).toMatchObject({ localDirty: true })
+})

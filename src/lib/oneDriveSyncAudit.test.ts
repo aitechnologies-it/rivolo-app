@@ -207,3 +207,55 @@ describe('request and write budgets', () => {
     expect(dbMock.persists).toBe(0)
   })
 })
+
+it('uses conditional creation when keeping a clean day that disappeared from OneDrive', async () => {
+  await baseline(doc('Original'))
+  graph.items.delete(`/drives/drive/items/file-${id}`)
+  await (await sync()).pushToOneDrive(true)
+  expect((await (await days()).getDay(id))?.contentMd).toBe('Original')
+  expect(graph.counters.commits).toEqual([id])
+})
+
+it('does not delete a OneDrive replacement with another item ID', async () => {
+  await baseline(doc('Original'))
+  await (await days()).deleteDay(id)
+  await (await sync()).pushToOneDrive()
+  const file = graph.addDay(id, doc('New file by Bob'), 'v3')
+  graph.items.delete(`/drives/drive/items/${file.id}`)
+  graph.items.set('/drives/drive/items/bob', { ...file, id: 'bob', '@microsoft.graph.downloadUrl': 'https://download.test/bob' })
+  graph.texts.set('bob', doc('New file by Bob'))
+  await (await days()).ensureDay(id)
+  await (await days()).deleteDay(id)
+  await (await sync()).pushToOneDrive()
+  expect(graph.texts.get('bob')).toContain('New file by Bob')
+})
+
+it('pulls another day without resubmitting the failed upload or clearing its error', async () => {
+  await baseline(doc('Original'))
+  await (await days()).saveDay(id, 'Pending')
+  graph.setFailure(id)
+  await expect((await sync()).pushToOneDrive()).rejects.toThrow('500')
+  graph.addDay(previous, doc('Other day', previous))
+  graph.fetch.mockClear()
+  await (await sync()).pullFromOneDrive({ skipDirty: true })
+  expect(graphCalls().some((call) => call.startsWith('PUT'))).toBe(false)
+  expect((await (await days()).getDay(previous))?.contentMd).toBe('Other day')
+  expect((await (await days()).getDay(id))?.contentMd).toBe('Pending')
+  expect((await (await import('./dailySyncState')).getDailyState(await target(), id))?.error).toContain('500')
+})
+
+it('protects another day saved while OneDrive is still listing the notebook', async () => {
+  await baseline(doc('Original'))
+  graph.addDay(id, doc('Updated'), 'v2')
+  let saved = false
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!saved && String(input).includes('/children')) {
+      saved = true
+      await (await days()).saveDay(previous, 'During inventory')
+    }
+    return graph.fetch(input, init)
+  })
+  await (await sync()).pullFromOneDrive({ force: true })
+  expect((await (await days()).getDay(previous))?.contentMd).toBe('During inventory')
+  expect((await (await days()).getDay(id))?.contentMd).toBe('Updated')
+})
