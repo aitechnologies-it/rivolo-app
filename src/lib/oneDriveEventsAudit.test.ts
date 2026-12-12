@@ -61,3 +61,17 @@ describe('access token refresh', () => {
     expect(tokenFetch).toHaveBeenCalledTimes(1) // measured: 3
   })
 })
+
+it('drains a second notification queued while the first publish is in flight', async () => {
+  vi.doMock('./oneDriveAuth', () => ({ authorizedOneDriveFetch: state.fetch }))
+  const events = await import('./oneDriveEvents')
+  state.rows = [row('/drives/d/items/one', '2026-09-30')]
+  state.fetch.mockImplementationOnce(async () => {
+    state.rows.push(row('/drives/d/items/two', '2026-10-01'))
+    await events.flushDailyOneDriveEvents(target)
+    return new Response(null, { status: 204 })
+  }).mockResolvedValue(new Response(null, { status: 204 }))
+  await events.flushDailyOneDriveEvents(target)
+  expect(state.fetch).toHaveBeenCalledTimes(2)
+  expect(state.rows).toHaveLength(0)
+})

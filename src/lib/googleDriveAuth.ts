@@ -3,13 +3,11 @@ import {
   markGoogleDriveLocalDirty,
   updateGoogleDriveState,
 } from './googleDriveState'
-import { createAuthorizedFetch, parseApiError } from './syncAuth'
+import { createAccessTokenCache, createAuthorizedFetch, parseApiError, type TokenPayload } from './syncAuth'
 import { lazy } from './lazy'
 import { connectionHeaders } from './connectionSlot'
-import { createSignInAccountCheck } from './signInAccountCheck'
 
 const GOOGLE_IDENTITY_SCRIPT = 'https://accounts.google.com/gsi/client'
-const ACCESS_TOKEN_REFRESH_BUFFER = 60_000
 
 type GoogleCodeResponse = {
   code?: string
@@ -34,11 +32,6 @@ type GoogleIdentityApi = {
       }) => GoogleCodeClient
     }
   }
-}
-
-type TokenPayload = {
-  accessToken: string
-  expiresAt: number
 }
 
 type GoogleDriveUser = {
@@ -129,8 +122,7 @@ export type GoogleDriveAuthState = {
 // Google sign-in completes in a popup inside the calling workspace. Each
 // workspace has its own sign-in, so its own access token cache.
 export const createGoogleDriveAuth = ({ getGoogleDriveState, updateGoogleDriveState, markGoogleDriveLocalDirty }: GoogleDriveAuthState, workspaceId?: string) => {
-  let memoryToken: TokenPayload | null = null
-  const checkAccount = createSignInAccountCheck({
+  const { getAccessToken: getGoogleDriveAccessToken, setToken } = createAccessTokenCache('google-drive', workspaceId, {
     label: 'Google Drive',
     recordedAccount: async () => (await getGoogleDriveState()).accountId,
     accountOf: async (accessToken) => (await fetchGoogleDriveUser(accessToken)).permissionId ?? null,
@@ -155,7 +147,7 @@ export const createGoogleDriveAuth = ({ getGoogleDriveState, updateGoogleDriveSt
           }
           void exchangeAuthorizationCode(response.code, workspaceId)
             .then(async (token) => {
-              memoryToken = token
+              setToken(token)
               const current = await getGoogleDriveState()
               // A new credential may belong to another account than the last
               // one; until it is read, the account is unknown.
@@ -193,33 +185,6 @@ export const createGoogleDriveAuth = ({ getGoogleDriveState, updateGoogleDriveSt
     })
   }
 
-  const getGoogleDriveAccessToken = async (forceRefresh = false) => {
-    if (
-      !forceRefresh &&
-      memoryToken &&
-      Date.now() < memoryToken.expiresAt - ACCESS_TOKEN_REFRESH_BUFFER
-    ) {
-      return memoryToken.accessToken
-    }
-
-    const response = await fetch('/api/google-drive/token', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'X-Requested-With': 'XmlHttpRequest', ...connectionHeaders(workspaceId) },
-    })
-    if (!response.ok) {
-      if (response.status === 401) {
-        memoryToken = null
-        await updateGoogleDriveState({ connected: false })
-      }
-      throw await parseApiError(response, 'Google Drive authorization failed.')
-    }
-    const token = (await response.json()) as TokenPayload
-    await checkAccount(token.accessToken)
-    memoryToken = token
-    return memoryToken.accessToken
-  }
-
   const authorizedGoogleDriveFetch = createAuthorizedFetch(getGoogleDriveAccessToken)
 
   // Google revokes a grant for the whole account. `keepGrant` leaves it for
@@ -233,7 +198,7 @@ export const createGoogleDriveAuth = ({ getGoogleDriveState, updateGoogleDriveSt
         body: JSON.stringify({ keepGrant: options.keepGrant === true }),
       }).catch(() => undefined)
     } finally {
-      memoryToken = null
+      setToken(null)
     }
   }
 

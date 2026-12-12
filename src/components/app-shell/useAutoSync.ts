@@ -1,7 +1,7 @@
 import type { DailyEvent } from '../../lib/dailySyncState'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { getTabSyncBlockReason } from '../../lib/tabSyncCoordinator'
-import type { SyncProviderId } from '../../lib/sync'
+import { DailyPushError, type SyncProviderId } from '../../lib/syncState'
 import {
   getWorkspaceProviders,
   getWorkspaceStorage,
@@ -97,7 +97,7 @@ export const useAutoSync = (status: AutoSyncStatus, provider: SyncProviderId | n
       if (getTabSyncBlockReason()) return
 
       const now = Date.now()
-      const daily = currentStatus.provider === 'onedrive' || currentStatus.daily
+      const daily = currentStatus.provider === 'onedrive' || Boolean(currentStatus.daily)
       if (daily && document.visibilityState !== 'visible') return
       if (daily && now < retryAt.current) { scheduleRetry(retryAt.current - now); return }
       // While a draft is still unsaved, the timer only checks locally whether
@@ -131,30 +131,35 @@ export const useAutoSync = (status: AutoSyncStatus, provider: SyncProviderId | n
         }
       }
       if (!mounted.current || !isActiveWorkspace(workspace.id)) return
+      let pushFailed = false
       if (localDirty) {
         console.info('[Sync] auto-push:trigger', { reason })
         try {
           const result = await pushToSyncAndRefresh(false, workspace.id)
           if (!stillShown()) return
-          succeeded()
+          pushFailed = daily && result.status === 'pushed' && Boolean(result.attention)
+          if (pushFailed) failed()
+          else succeeded()
           if (result.status === 'blocked') {
             recordBlockedPush(result.reason)
           }
         } catch (error: unknown) {
           if (!stillShown()) return
+          pushFailed = error instanceof DailyPushError
           failed()
           recordSyncAttention(
             'push',
             error instanceof Error ? error.message : 'Automatic push failed.',
           )
+          if (!pushFailed) return
         }
-        if (!daily || retryAt.current > Date.now()) return
+        if (!daily || !navigator.onLine || getTabSyncBlockReason()) return
       }
 
       // A workspace whose live updates stayed connected while hidden already
       // holds every remote change; arriving there needs no full check.
       if (!stillShown()) return
-      if (daily && reason === 'start' && isWorkspaceCurrent(workspace.id) && !pendingInventory.current && !pendingDays.current.size) {
+      if (!pushFailed && daily && reason === 'start' && isWorkspaceCurrent(workspace.id) && !pendingInventory.current && !pendingDays.current.size) {
         succeeded()
         return
       }
@@ -168,7 +173,7 @@ export const useAutoSync = (status: AutoSyncStatus, provider: SyncProviderId | n
         for (const id of dayIds) pendingDays.current.delete(id)
         pendingInventory.current = false
         let result
-        try { result = await pullFromSyncAndRefresh({ force: false, ...(daily && !full ? { dayIds } : {}) }) }
+        try { result = await pullFromSyncAndRefresh({ force: false, ...(pushFailed ? { skipDirty: true } : {}), ...(daily && !full ? { dayIds } : {}) }) }
         catch (error) {
           if (!stillShown()) {
             // The notices belong to the workspace just left; it pulls them itself.
@@ -179,6 +184,12 @@ export const useAutoSync = (status: AutoSyncStatus, provider: SyncProviderId | n
           pendingInventory.current ||= inventory
           throw error
         }
+        // A successful catch-up must leave the failed push's warning and
+        // retry timer intact. The next normal pass will revisit dirty days.
+        if (pushFailed) {
+          if (stillShown()) for (const id of result.deferredDayIds ?? []) pendingDays.current.add(id)
+          return
+        }
         if (full) noteFullCheck(workspace.id)
         if (!stillShown()) return
         succeeded()
@@ -187,7 +198,7 @@ export const useAutoSync = (status: AutoSyncStatus, provider: SyncProviderId | n
           scheduleRetry(1000, 'draft-wait')
         }
       } catch (error: unknown) {
-        if (!stillShown()) return
+        if (!stillShown() || pushFailed) return
         failed()
         recordSyncAttention(
           'pull',

@@ -1,6 +1,10 @@
 import { getJsonSetting, setJsonSetting } from './settingsRepository'
 import { lazy } from './lazy'
 
+// Only recorded per-day failures allow a read of unaffected days. A failed
+// sign-in, notebook preparation or workspace guard must stop the whole pass.
+export class DailyPushError extends Error {}
+
 export const SYNC_PROVIDER_IDS = ['dropbox', 'google-drive', 'onedrive'] as const
 export type SyncProviderId = (typeof SYNC_PROVIDER_IDS)[number]
 

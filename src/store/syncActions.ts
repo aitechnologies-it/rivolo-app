@@ -1,4 +1,4 @@
-import { SYNC_PROVIDER_LABELS } from '../lib/syncState'
+import { DailyPushError, SYNC_PROVIDER_LABELS } from '../lib/syncState'
 import { claimPrimaryTabForSync, getTabSyncBlockReason } from '../lib/tabSyncCoordinator'
 import {
   getActiveWorkspaceId,
@@ -137,6 +137,7 @@ export const pullFromSyncAndRefresh = async (options?: {
   force?: boolean
   allowUnsafeImport?: boolean
   dayIds?: string[]
+  skipDirty?: boolean
 } & WorkspaceRunOptions) => {
   const workspace = bindWorkspace(options?.workspaceId)
   return enqueueSyncOperation('pull', async () => {
@@ -155,6 +156,7 @@ export const pullFromSyncAndRefresh = async (options?: {
     try { result = await workspace.sync.pullFromSync({
       force,
       allowUnsafeImport: options?.allowUnsafeImport,
+      ...(options?.skipDirty ? { skipDirty: true } : {}),
       ...(options?.dayIds ? { dayIds: options.dayIds } : {}),
     }) } catch (error) {
       if (workspace.isActive() && usesDailySync()) {
@@ -172,7 +174,7 @@ export const pullFromSyncAndRefresh = async (options?: {
       }
     }
     await useSyncStore.getState().loadState()
-    if (result.status === 'pulled' || (!workspace.editor.getPendingEditorDayIds().size && !(await workspace.sync.getActiveProviderStatus()).localDirty)) {
+    if (!options?.skipDirty && (result.status === 'pulled' || (!workspace.editor.getPendingEditorDayIds().size && !(await workspace.sync.getActiveProviderStatus()).localDirty))) {
       clearSyncAttention()
     }
     return result
@@ -359,18 +361,27 @@ export const catchUpWorkspace = async (id: string) => {
       if (isActiveWorkspace(id) || getTabSyncBlockReason()) return false
       const status = await sync.getActiveProviderStatus()
       if (!status.connected || !status.targetName) return false
+      let skipDirty = false
       if (status.localDirty) {
-        const pushed = await sync.pushToSync(false)
-        // A single-file notebook with unpushed edits must not pull over them.
-        if (pushed.status === 'blocked' && !status.daily) return false
+        try {
+          const pushed = await sync.pushToSync(false)
+          if (pushed.status === 'blocked') return false
+          if (pushed.status === 'pushed' && pushed.attention) {
+            if (!status.daily && await sync.getActiveProviderId() !== 'onedrive') return false
+            skipDirty = true
+          }
+        } catch (error) {
+          if (!(error instanceof DailyPushError)) throw error
+          skipDirty = true
+        }
       }
-      const result = await sync.pullFromSync({ force: false })
+      const result = await sync.pullFromSync({ force: false, ...(skipDirty ? { skipDirty: true } : {}) })
       // Opened while the pull ran: show what it brought.
       if (isActiveWorkspace(id) && result.status === 'pulled') {
         await useDaysStore.getState().loadTimeline({ preserveWindow: true })
         await useSyncStore.getState().loadState()
       }
-      return true
+      return !skipDirty
     }, { quiet: true })
   } catch (error) {
     console.warn('[Sync] inactive workspace catch-up failed', { workspaceId: id, error })

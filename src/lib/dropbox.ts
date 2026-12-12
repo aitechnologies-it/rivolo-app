@@ -33,6 +33,7 @@ type DropboxError = {
 
 type DropboxUploadMode =
   | 'overwrite'
+  | 'add'
   | {
       '.tag': 'update'
       update: string
@@ -117,6 +118,7 @@ export const createDropbox = (deps: DropboxProviderDeps) => {
           path,
           mode,
           autorename: false,
+          ...(mode === 'add' ? { strict_conflict: true } : {}),
           mute: false,
         }),
       },
@@ -137,9 +139,8 @@ export const createDropbox = (deps: DropboxProviderDeps) => {
   }
 
   const resolveUploadMode = (expectedRev: string | null, force: boolean): DropboxUploadMode => {
-    if (force || !expectedRev) {
-      return 'overwrite'
-    }
+    if (force) return 'overwrite'
+    if (!expectedRev) return 'add'
     return {
       '.tag': 'update',
       update: expectedRev,
