@@ -195,19 +195,19 @@ export const createGoogleDrive = (deps: GoogleDriveProviderDeps) => {
 
   type DriveRevision = { id: string; modifiedTime?: string }
 
-  // null means verified adjacent heads. An unavailable or ambiguous history
-  // must leave the upload pending, including across a browser restart.
+  // A revision ID identifies a conflict, null confirms a clean upload,
+  // and undefined means Drive answered but the history is inconclusive.
   const findConcurrentDriveRevision = async (check: DriveUploadCheck) => {
     let uploaded = check.uploaded
     if (!uploaded) {
       const current = await fetchDriveFile(check.fileId)
       if (current?.version === check.version) uploaded = current.headRevisionId
     }
-    if (!uploaded) throw new Error('Missing uploaded revision.')
+    if (!uploaded) return undefined
     if (uploaded === check.previous) {
       // A provider can reuse a revision for an identical upload.
       if (await hashSyncContent(await downloadDriveFile(check.fileId)) !== check.hash) {
-        throw new Error('Unconfirmed upload content.')
+        return undefined
       }
       return null
     }
@@ -220,23 +220,23 @@ export const createGoogleDrive = (deps: GoogleDriveProviderDeps) => {
       )
       if (!response.ok) throw new Error('Revision listing failed.')
       const page = await response.json() as { revisions?: DriveRevision[]; nextPageToken?: string }
-      if (!Array.isArray(page.revisions)) throw new Error('Incomplete revision listing.')
+      if (!Array.isArray(page.revisions)) return undefined
       revisions.push(...page.revisions)
       const token = page.nextPageToken
       if (!token) break
-      if (typeof token !== 'string' || seen.has(token)) throw new Error('Invalid revision page.')
+      if (typeof token !== 'string' || seen.has(token)) return undefined
       seen.add(token)
       params.set('pageToken', token)
     }
     if (revisions.some((r) => !r.id || !r.modifiedTime || !Number.isFinite(Date.parse(r.modifiedTime)))) {
-      throw new Error('Incomplete revision history.')
+      return undefined
     }
     revisions.sort((a, b) => Date.parse(a.modifiedTime!) - Date.parse(b.modifiedTime!))
     const before = revisions.findIndex((r) => r.id === check.previous)
     const after = revisions.findIndex((r) => r.id === uploaded)
     if (before < 0 || after <= before || revisions.some((r, i) =>
       i > 0 && i >= before && i <= after + 1 && Date.parse(r.modifiedTime!) === Date.parse(revisions[i - 1].modifiedTime!))) {
-      throw new Error('Ambiguous revision order.')
+      return undefined
     }
     return after === before + 1 ? null : revisions[after - 1].id
   }
@@ -254,13 +254,27 @@ export const createGoogleDrive = (deps: GoogleDriveProviderDeps) => {
     }
   }
 
+  // Older revisions can expire or share a timestamp. Avoid scanning every
+  // history page on each keystroke while waiting for a conclusive answer.
+  let retryHistory: { key: string; after: number } | undefined
   const verifyUpload = async (check: DriveUploadCheck) => {
-    let conflict: string | null
+    const key = JSON.stringify([check.accountId, check.fileId, check.version])
+    const review = {
+      status: 'pushed' as const,
+      attention: 'Google Drive’s version history is unclear. New edits stay on this device while sync retries. If this continues, compare both copies before choosing which to keep in Sync settings.',
+    }
+    if (retryHistory?.key === key && Date.now() < retryHistory.after) return review
+    let conflict: string | null | undefined
     try {
       conflict = await findConcurrentDriveRevision(check)
     } catch {
       return { status: 'pushed' as const, attention: 'Google Drive received the upload. Sync will retry checking its version history.' }
     }
+    if (conflict === undefined) {
+      retryHistory = { key, after: Date.now() + 5 * 60_000 }
+      return review
+    }
+    retryHistory = undefined
     const recovered = conflict && await recoverConcurrentDriveRevision(check.fileId, conflict)
     await finalizeGoogleDrivePushState(check.fileId, check.version, check.localRevision, check.hash)
     return conflict

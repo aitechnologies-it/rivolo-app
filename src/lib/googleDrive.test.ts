@@ -99,3 +99,28 @@ it('keeps an upload unverified if a revision is missing', async () => {
   expect(await adapter.push()).toHaveProperty('attention')
   expect(await adapter.getStatus()).toMatchObject({ localDirty: true })
 })
+
+it('paces ambiguous history checks and keeps later edits dirty until the upload is verified', async () => {
+  await storage.repository.saveDay('2026-06-21', 'First upload')
+  const { adapter, cloud } = await createCloud('google-drive', storage)
+  const time = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
+  const historyCalls = () => cloud.calls.filter(call => call.url.pathname.endsWith('/revisions'))
+  try {
+    cloud.revisions[1].modifiedTime = cloud.revisions[0].modifiedTime
+    expect(await adapter.push()).toMatchObject({ attention: expect.stringContaining('compare both copies') })
+    await storage.repository.saveDay('2026-06-21', 'Later edits')
+    expect(await adapter.push()).toHaveProperty('attention')
+    expect(historyCalls()).toHaveLength(1)
+    expect(await adapter.getStatus()).toMatchObject({ localDirty: true, lastRemoteVersion: '1' })
+
+    time.mockReturnValue(Date.now() + 5 * 60_000)
+    cloud.revisions[1].modifiedTime = '2026-07-11T10:02:00Z'
+    expect(await adapter.push()).toEqual({ status: 'pushed' })
+    expect(historyCalls()).toHaveLength(2)
+    expect(cloud.uploads).toHaveLength(1)
+    expect(await adapter.getStatus()).toMatchObject({ localDirty: true, lastRemoteVersion: '2' })
+    expect((await storage.repository.getDay('2026-06-21'))?.contentMd).toBe('Later edits')
+  } finally {
+    time.mockRestore()
+  }
+})
