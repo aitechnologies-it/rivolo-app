@@ -2,6 +2,7 @@
 
 | Plan | Status | Blockers |
 | --- | --- | --- |
+| [Warn when sync is disconnected](2026-12-13-sync-disconnected-warning.md) | wip | Physical iOS Safari and installed PWA checks |
 | [Settings edits the selected notebook](2026-12-03-settings-notebook-target.md) | merged to `dev` in #77 | Physical iOS Safari and installed PWA checks; live provider sign-ins |
 | [AIT Rivolo · Personal and Team workspaces](2026-11-28-personal-and-team-workspaces.md) | wip | Live rollout requires configured AIT identity, model credentials and budget, and Team folder. |
 | [OneDrive daily sync](2026-10-01-onedrive-daily-sync.md) | implemented; real-account, iOS/PWA and multi-device checks listed in the plan are not recorded as run | — |
