@@ -163,6 +163,8 @@ export default function AppShell() {
       ? workspaceStatus === 'ready' ? `${WORKSPACE_LABELS[workspaceRoleOf(workspaceRegistry, activeWorkspaceId) ?? 'personal'].name}: ${syncAttention.message}` : syncAttention.message
       : null,
     activeSyncProvider: activeProvider,
+    syncConnected: syncStatus.connected,
+    workspaceName: workspaceStatus === 'ready' ? WORKSPACE_LABELS[workspaceRoleOf(workspaceRegistry, activeWorkspaceId) ?? 'personal'].name : null,
     setupNotices,
   })
   const isTimelineEmpty = timelineEmpty ?? !timelineHasNotes

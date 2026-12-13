@@ -124,6 +124,7 @@ describe('AppShell attention and stale tab states', () => {
     stores.settings.updateThemePreference.mockClear()
     stores.days = { loaded: true, loading: false, days: [{}] }
     stores.sync.activeProvider = null
+    stores.sync.status.connected = false
     stores.sync.status.daily = false
     stores.sync.syncAttention = null
     stores.ui.mode = 'timeline'
@@ -197,6 +198,7 @@ describe('AppShell attention and stale tab states', () => {
     stores.tabSync = { isPrimary: true, databaseStale: false }
     stores.settings.llmSecrets = { gemini: { apiKey: 'test-key' } }
     stores.sync.activeProvider = 'google-drive'
+    stores.sync.status.connected = true
     stores.sync.syncAttention = {
       operation: 'push',
       message: 'Google Drive changed remotely.',
@@ -225,6 +227,7 @@ describe('AppShell attention and stale tab states', () => {
     stores.tabSync = { isPrimary: true, databaseStale: false }
     stores.settings.llmSecrets = { gemini: { apiKey: 'test-key' } }
     stores.sync.activeProvider = 'onedrive'
+    stores.sync.status.connected = true
     stores.sync.syncAttention = { operation: 'push', message: 'OneDrive changed remotely.', at: 1 }
     const app = <MemoryRouter initialEntries={['/']}><Routes><Route path="/" element={<AppShell />} /></Routes></MemoryRouter>
     const { rerender } = render(app)
@@ -238,6 +241,26 @@ describe('AppShell attention and stale tab states', () => {
     expect(screen.queryByRole('link', { name: /Sync needs attention/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '1 item needs attention' })).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: 'Items needing attention' })).not.toBeInTheDocument()
+  })
+
+  // A lost sign-in keeps the provider chosen and records no sync error, so the
+  // shell reads it from the stored status; it must survive a reload.
+  it('warns when the chosen provider is no longer signed in', async () => {
+    stores.tabSync = { isPrimary: true, databaseStale: false }
+    stores.settings.llmSecrets = { gemini: { apiKey: 'test-key' } }
+    stores.sync.activeProvider = 'onedrive'
+    stores.sync.status.connected = false
+    const app = <MemoryRouter initialEntries={['/']}><Routes><Route path="/" element={<AppShell />} /></Routes></MemoryRouter>
+    const { rerender } = render(app)
+
+    await userEvent.click(screen.getByRole('button', { name: '1 item needs attention' }))
+    expect(screen.getByRole('link', { name: /OneDrive is disconnected/ })).toHaveAttribute(
+      'href', '/settings?syncProvider=onedrive#settings-sync',
+    )
+    stores.sync.status.connected = true
+    rerender(<MemoryRouter initialEntries={['/']}><Routes><Route path="/" element={<AppShell />} /></Routes></MemoryRouter>)
+    expect(screen.queryByRole('link', { name: /is disconnected/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '1 item needs attention' })).not.toBeInTheDocument()
   })
 
   it('shows and individually dismisses both new-user setup notices on Timeline', async () => {
@@ -563,6 +586,7 @@ describe('AppShell attention and stale tab states', () => {
     stores.viewport.isNarrow = true
     stores.settings.llmSecrets = { gemini: { apiKey: 'test-key' } }
     stores.sync.activeProvider = 'google-drive'
+    stores.sync.status.connected = true
 
     render(
       <MemoryRouter initialEntries={['/']}>

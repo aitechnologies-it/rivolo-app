@@ -343,6 +343,9 @@ export default function MobileMenu({
   // A refused push with local edits leaves both buttons disabled (Pull waits for
   // Push), so the warning takes their place, as the setup reminder does.
   const syncConflict = syncPushBlocked && syncStatus.localDirty && syncAttentionItems.length > 0
+  // Neither direction runs without a sign-in, so the warning stands in for them too.
+  const syncDisconnected = syncAttentionItems.some((item) => item.id === 'sync-disconnected')
+  const syncButtonsReplaced = syncConflict || syncDisconnected
 
   const getSyncState = (operation: SyncOperation) => {
     const isPull = operation === 'pull'
@@ -608,12 +611,12 @@ export default function MobileMenu({
                 {activeSyncProvider ? `Sync • ${SYNC_PROVIDER_LABELS[activeSyncProvider]}` : 'Sync'}
               </h2>
               {syncAttentionItems.length > 0 && (
-                <div className={`space-y-2 ${activeSyncProvider && !syncConflict ? 'mb-2' : ''}`}>
+                <div className={`space-y-2 ${activeSyncProvider && !syncButtonsReplaced ? 'mb-2' : ''}`}>
                   {syncAttentionItems.map(renderAttentionItem)}
                 </div>
               )}
               {activeSyncProvider ? (
-                !syncConflict && (
+                !syncButtonsReplaced && (
                   <div className="grid grid-cols-2 gap-2">
                     {renderSyncButton('pull')}
                     {renderSyncButton('push')}

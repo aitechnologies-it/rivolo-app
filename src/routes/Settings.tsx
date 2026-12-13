@@ -107,6 +107,7 @@ function SettingsNotices({ tab, ready, oauthPending }: {
   const managedAssistant = aitAssistantSelected(aitAssistant, aitAssistantChoice, directAssistantReady)
   const activeProvider = useSyncStore((state) => state.activeProvider)
   const syncAttention = useSyncStore((state) => state.syncAttention)
+  const syncConnected = useSyncStore((state) => state.status.connected)
   const persistFailureMessage = useDatabasePersistFailure()
   const workspaceStatus = useWorkspaceStore((state) => state.status)
   const workspaceView = useWorkspaceStore((state) => state.view)
@@ -131,6 +132,8 @@ function SettingsNotices({ tab, ready, oauthPending }: {
       ? workspacesReady && shownRole ? `${WORKSPACE_LABELS[shownRole].name}: ${syncAttention.message}` : syncAttention.message
       : null,
     activeSyncProvider: activeProvider,
+    syncConnected,
+    workspaceName: workspacesReady && shownRole ? WORKSPACE_LABELS[shownRole].name : null,
     setupNotices,
   })
 

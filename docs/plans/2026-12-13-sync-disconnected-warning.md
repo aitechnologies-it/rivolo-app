@@ -40,4 +40,12 @@ Why the sign-in was lost (refresh cookie lifetime, iOS storage, token rotation r
 ## Tests
 
 - `src/lib/attention.test.ts`: the item appears for a chosen but disconnected provider, names the notebook, and replaces the sync error.
+- `src/components/AppShell.test.tsx`: the shell reads the stored status, so the warning shows without any sync error and clears on reconnect. Four existing fixtures picked a provider without marking it connected; they now say `connected: true`, which is what they describe.
 - `src/components/app-shell/MobileMenu.test.tsx`: the warning replaces Pull and Push.
+- `tests/e2e/sync-disconnected.spec.ts` (Chromium desktop and WebKit iPhone 13): a real Dropbox connection whose token refresh is refused with 401 shows the warning on the Timeline, keeps it after a reload, and links to Connect. It fails with the shell wiring removed.
+- `npm test`: 1144 passed. Lint and type checks pass.
+
+## Not done
+
+- Physical iOS Safari and installed PWA checks. Layout was checked in WebKit at 390 and 320 px and in Chromium at 1440 px.
+- A real OneDrive token expiry; the browser journey uses Dropbox, which shares the same `connected` status path.
