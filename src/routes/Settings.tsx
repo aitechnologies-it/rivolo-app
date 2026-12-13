@@ -107,6 +107,7 @@ function SettingsNotices({ tab, ready, oauthPending }: {
   const managedAssistant = aitAssistantSelected(aitAssistant, aitAssistantChoice, directAssistantReady)
   const activeProvider = useSyncStore((state) => state.activeProvider)
   const syncAttention = useSyncStore((state) => state.syncAttention)
+  const syncConnected = useSyncStore((state) => state.status.connected)
   const persistFailureMessage = useDatabasePersistFailure()
   const workspaceStatus = useWorkspaceStore((state) => state.status)
   const workspaceView = useWorkspaceStore((state) => state.view)
@@ -131,6 +132,9 @@ function SettingsNotices({ tab, ready, oauthPending }: {
       ? workspacesReady && shownRole ? `${WORKSPACE_LABELS[shownRole].name}: ${syncAttention.message}` : syncAttention.message
       : null,
     activeSyncProvider: activeProvider,
+    syncConnected,
+    workspaceRole: workspacesReady ? shownRole : null,
+    workspaceName: workspacesReady && shownRole ? WORKSPACE_LABELS[shownRole].name : null,
     setupNotices,
   })
 
@@ -157,17 +161,9 @@ function SettingsNotices({ tab, ready, oauthPending }: {
           <AttentionBanner
             key={item.id}
             item={item}
-            onOpen={() => {
-              // Opens the shown notebook's sync or data, selecting it in
-              // Settings; the Timeline stays as it is.
-              const href = getAttentionSettingsHref(item)
-              if (workspacesReady && shownRole && item.settingsSectionId !== 'settings-ai') {
-                const [route, hash] = href.split('#')
-                navigate(`${route}${route.includes('?') ? '&' : '?'}workspace=${shownRole}#${hash}`, { replace: true })
-              } else {
-                navigate(href, { replace: true })
-              }
-            }}
+            // Opens the shown notebook's sync or data, selecting it in
+            // Settings; the Timeline stays as it is.
+            onOpen={() => navigate(getAttentionSettingsHref(item), { replace: true })}
             onDismiss={
               item.dismissibleSetupNoticeId
                 ? () => {

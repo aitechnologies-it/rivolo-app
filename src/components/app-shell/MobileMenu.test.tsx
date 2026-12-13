@@ -220,6 +220,24 @@ describe('Mobile menu quick actions', () => {
     expect(screen.queryByRole('button', { name: /^Push/ })).not.toBeInTheDocument()
   })
 
+  it('puts a lost sign-in in place of pull and push', () => {
+    useSyncStore.setState({ activeProvider: 'onedrive', status: { ...connectedStatus, connected: false } })
+    openMenu([
+      {
+        id: 'sync-disconnected',
+        title: 'Team notebook is disconnected',
+        description: 'Sign in to OneDrive again to sync. Until then, notes stay on this device.',
+        settingsSectionId: 'settings-sync',
+        syncProvider: 'onedrive',
+      },
+    ])
+    const sync = within(screen.getByRole('region', { name: 'Sync • OneDrive' }))
+    expect(sync.getByRole('link', { name: /Team notebook is disconnected/ }))
+      .toHaveAttribute('href', '/settings?syncProvider=onedrive#settings-sync')
+    expect(screen.queryByRole('button', { name: /^Pull/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Push/ })).not.toBeInTheDocument()
+  })
+
   it('shows sync problems in the Sync section and other warnings on top', () => {
     useSyncStore.setState({ activeProvider: 'dropbox', status: connectedStatus })
     openMenu([

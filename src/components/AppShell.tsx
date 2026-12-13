@@ -156,13 +156,17 @@ export default function AppShell() {
         syncNotice: workspaceStatus === 'ready' ? 'team' : 'default',
       })
     : []
+  const shownRole = workspaceStatus === 'ready' ? workspaceRoleOf(workspaceRegistry, activeWorkspaceId) ?? 'personal' : null
   const attentionItems = buildAttentionItems({
     persistFailureMessage,
     // Sync problems name the workspace they belong to.
     syncAttentionMessage: syncAttention?.message
-      ? workspaceStatus === 'ready' ? `${WORKSPACE_LABELS[workspaceRoleOf(workspaceRegistry, activeWorkspaceId) ?? 'personal'].name}: ${syncAttention.message}` : syncAttention.message
+      ? shownRole ? `${WORKSPACE_LABELS[shownRole].name}: ${syncAttention.message}` : syncAttention.message
       : null,
     activeSyncProvider: activeProvider,
+    syncConnected: syncStatus.connected,
+    workspaceRole: shownRole,
+    workspaceName: shownRole ? WORKSPACE_LABELS[shownRole].name : null,
     setupNotices,
   })
   const isTimelineEmpty = timelineEmpty ?? !timelineHasNotes
