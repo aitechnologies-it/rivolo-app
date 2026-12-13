@@ -33,9 +33,13 @@ Provider-agnostic: OneDrive, Dropbox and Google Drive all report `connected` thr
 
 Only the shown notebook is covered, like the existing sync attention. A disconnected Team while viewing Personal is not flagged; that needs per-notebook status in the shell and is left as a follow-up.
 
-## Not in scope
+## A refused sign-in no longer clears the working one
 
-Why the sign-in was lost (refresh cookie lifetime, iOS storage, token rotation races) is investigated separately.
+The investigation into why sign-ins are lost found one avoidable path. `functions/api/{onedrive,dropbox,google-drive}/exchange.ts` cleared the stored refresh cookie whenever the provider refused a new authorization code with `invalid_grant` (code expired, already used, or verifier mismatch). That refusal says nothing about the credential already stored, but the next refresh then found no cookie, returned 401, and disconnected the notebook.
+
+Now a refused code leaves the cookie alone and answers `400 AUTH_CODE_REJECTED` ("The OneDrive sign-in did not finish. Try connecting again."). It is not a 401, because clients read 401 as a lost sign-in. The shared helper is `codeExchangeFailure` in `functions/_lib/tokenCookie.ts`. The token refresh endpoints are unchanged: there, `invalid_grant` does mean the stored sign-in is gone.
+
+Other possible causes (workspace credential migration, missing or unreadable cookie, Microsoft revoking the grant, account mismatch) need production logs and are not addressed here.
 
 ## Tests
 
@@ -43,7 +47,8 @@ Why the sign-in was lost (refresh cookie lifetime, iOS storage, token rotation r
 - `src/components/AppShell.test.tsx`: the shell reads the stored status, so the warning shows without any sync error and clears on reconnect. Four existing fixtures picked a provider without marking it connected; they now say `connected: true`, which is what they describe.
 - `src/components/app-shell/MobileMenu.test.tsx`: the warning replaces Pull and Push.
 - `tests/e2e/sync-disconnected.spec.ts` (Chromium desktop and WebKit iPhone 13): a real Dropbox connection whose token refresh is refused with 401 shows the warning on the Timeline, keeps it after a reload, and links to Connect. It fails with the shell wiring removed.
-- `npm test`: 1144 passed. Lint and type checks pass.
+- `src/test/connectionSlots.test.ts`: for OneDrive, Dropbox and Google Drive, a refused code returns 400 without touching the cookie, and the stored sign-in still refreshes. It fails against the old handlers.
+- `npm test`: 1145 passed. Lint and type checks (app and Functions) pass.
 
 ## Not done
 

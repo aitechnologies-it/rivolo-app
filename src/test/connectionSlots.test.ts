@@ -87,6 +87,32 @@ describe('per-workspace provider sign-ins', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  // A sign-in that does not finish (expired or reused code) used to clear the
+  // working credential, so the next refresh disconnected the notebook.
+  it('keeps the stored sign-in when a new authorization code is refused', async () => {
+    const providers = [
+      ['onedrive', oneDriveExchange, oneDriveRefresh, oneDriveCookieConfig(oneDriveEnv), oneDriveEnv],
+      ['dropbox', dropboxExchange, dropboxRefresh, dropboxCookieConfig(dropboxEnv), dropboxEnv],
+      ['google-drive', googleExchange, googleRefresh, googleCookieConfig(googleEnv), googleEnv],
+    ] as const
+    for (const [route, exchange, refresh, base, env] of providers) {
+      const config = cookieConfigForSlot(base, TEAM)
+      const cookie = cookiePair(await createTokenCookieHeader(request(`https://rivolo.test/api/${route}/token`), config, 'working-refresh'))
+      const fetchMock = vi.fn().mockResolvedValue(Response.json({ error: 'invalid_grant' }, { status: 400 }))
+      vi.stubGlobal('fetch', fetchMock)
+      const refused = await exchange({ request: request(`https://rivolo.test/api/${route}/exchange`,
+        { cookie, slot: TEAM, body: { code: 'used-code', codeVerifier: 'verifier' } }), env } as never) as Response
+      expect(refused.status, route).toBe(400)
+      expect(await refused.json(), route).toMatchObject({ code: 'AUTH_CODE_REJECTED' })
+      expect(refused.headers.getSetCookie(), route).toEqual([])
+
+      fetchMock.mockResolvedValue(Response.json({ access_token: 'access', expires_in: 3600 }))
+      const refreshed = await refresh({ request: request(`https://rivolo.test/api/${route}/token`, { cookie, slot: TEAM }), env } as never) as Response
+      expect(refreshed.status, route).toBe(200)
+      expect((fetchMock.mock.lastCall![1].body as URLSearchParams).get('refresh_token'), route).toBe('working-refresh')
+    }
+  })
+
   it('names each workspace cookie after the provider cookie and the workspace', () => {
     expect(cookieConfigForSlot(oneDriveCookieConfig(oneDriveEnv), TEAM).name).toBe(`rivolo_onedrive_refresh__${TEAM}`)
     expect(cookieConfigForSlot(dropboxCookieConfig(dropboxEnv), TEAM).name).toBe(`rivolo_dropbox_refresh__${TEAM}`)

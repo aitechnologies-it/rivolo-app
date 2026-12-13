@@ -6,7 +6,7 @@ import {
   type OneDriveOAuthEnv,
 } from '../../_lib/oneDriveOAuth'
 import {
-  clearTokenCookieHeader,
+  codeExchangeFailure,
   cookieConfigForSlot,
   createTokenCookieHeader,
   isConnectionSlot,
@@ -66,9 +66,6 @@ export const onRequestPost: PagesFunction<OneDriveOAuthEnv> = async ({ request, 
         ['Set-Cookie', await createTokenCookieHeader(request, slotConfig, token.refresh_token!)])),
     )
   } catch (error) {
-    const publicError = toPublicOneDriveError(error)
-    return jsonResponse(publicError, publicError.status, {
-      ...(publicError.status === 401 ? { 'Set-Cookie': clearTokenCookieHeader(request, config) } : {}),
-    })
+    return codeExchangeFailure('OneDrive', toPublicOneDriveError(error))
   }
 }
