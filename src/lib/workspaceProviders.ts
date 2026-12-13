@@ -88,7 +88,7 @@ const bindWorkspaceProviders = (workspaceId: string) => {
     exportMarkdownFromDb: importer.exportMarkdownFromDb,
     saveRollbackBackup: backups.saveRollbackBackup,
     getPendingEditorDayIds: editor.getPendingEditorDayIds,
-    getJsonSetting: settings.getJsonSetting,
+    getSetting: settings.getSetting,
     dailySyncStorage,
   }
   const dropbox = createDropbox({ ...dropboxAuth, ...dropboxState, ...importer, cloudStorage })

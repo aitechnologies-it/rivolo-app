@@ -9,7 +9,7 @@ import { flushDailyEvents, startCloudDailyEvents } from './oneDriveEvents'
 import { annotateLocalNotebook } from './oneDriveBlame'
 import { getPendingEditorDayIds } from './pendingEditorSaves'
 import { executeSql, queryFirstRow, type RivoloDatabase } from './sqliteRuntime'
-import { getJsonSetting } from './settingsRepository'
+import { getSetting } from './settingsRepository'
 import { markSyncLocalDirty } from './syncDirty'
 import { getSyncState, SYNC_PROVIDER_LABELS } from './syncState'
 import { lazy } from './lazy'
@@ -50,7 +50,7 @@ export type CloudDailyStorage = {
   exportMarkdownFromDb: typeof exportMarkdownFromDb
   saveRollbackBackup: typeof saveRollbackBackup
   getPendingEditorDayIds: typeof getPendingEditorDayIds
-  getJsonSetting: typeof getJsonSetting
+  getSetting: typeof getSetting
   markSyncLocalDirty: typeof markSyncLocalDirty
   getSyncState: typeof getSyncState
   flushDailyEvents: typeof flushDailyEvents
@@ -69,7 +69,7 @@ const legacyCloudStorage: CloudDailyStorage = {
   exportMarkdownFromDb: lazy(() => exportMarkdownFromDb),
   saveRollbackBackup: lazy(() => saveRollbackBackup),
   getPendingEditorDayIds: lazy(() => getPendingEditorDayIds),
-  getJsonSetting: lazy(() => getJsonSetting),
+  getSetting: lazy(() => getSetting),
   markSyncLocalDirty: lazy(() => markSyncLocalDirty),
   getSyncState: lazy(() => getSyncState),
   flushDailyEvents: lazy(() => flushDailyEvents),
@@ -82,7 +82,7 @@ export function createCloudDailyNotebook<File extends DailyRemoteFile, State ext
 ) {
   const {
     runAtomicDatabaseMutation, flushDatabaseSave, listAllDays, getDayChange, getNotebookProgress, listDirtyDays,
-    exportMarkdownFromDb, saveRollbackBackup, getPendingEditorDayIds, getJsonSetting, markSyncLocalDirty,
+    exportMarkdownFromDb, saveRollbackBackup, getPendingEditorDayIds, getSetting, markSyncLocalDirty,
     getSyncState, flushDailyEvents, startCloudDailyEvents, dailySyncStorage,
   } = storage
   const { provider } = config
@@ -91,10 +91,21 @@ export function createCloudDailyNotebook<File extends DailyRemoteFile, State ext
   const contextError = () => new Error(`${label} account or notebook changed during sync. The previous operation was stopped.`)
   const matches = (context: Context, migration: Migration | null) =>
     Boolean(context.connected && context.accountId && migration?.target.account === context.accountId && migration.sourceKey === context.sourceKey)
-  const readMigration = () => getJsonSetting<Migration>(key)
+  // Every guard still reads the current row. Reuse an identical decoded
+  // archive without keeping two copies of a large notebook alive between syncs.
+  let last: WeakRef<{ raw: string; migration: Migration }> | undefined
+  const parseMigration = (raw: string | null) => {
+    if (!raw) return null
+    const cached = last?.deref()
+    if (cached?.raw === raw) return cached.migration
+    const migration = JSON.parse(raw) as Migration
+    last = new WeakRef({ raw, migration })
+    return migration
+  }
+  const readMigration = async () => parseMigration(await getSetting(key))
   const readMigrationInDatabase = (db: RivoloDatabase) => {
     const row = queryFirstRow<{ value: string }>(db, 'SELECT value FROM settings WHERE key = ?', [key])
-    return row ? JSON.parse(row.value) as Migration : null
+    return parseMigration(row?.value ?? null)
   }
   const sameTarget = (migration: Migration | null, target: NotebookTarget) =>
     migration?.target.provider === target.provider && migration.target.folder === target.folder &&
@@ -118,7 +129,7 @@ export function createCloudDailyNotebook<File extends DailyRemoteFile, State ext
   }, dailySyncStorage)
   const getTarget = async (context?: Context) => {
     const [current, migration] = await Promise.all([context ?? config.readContext(), readMigration()])
-    return matches(current, migration) ? migration!.target : null
+    return matches(current, migration) ? { ...migration!.target } : null
   }
   // Check the legacy source and pending editor work inside the same
   // transaction as replacement, after the download and rollback backup.
@@ -277,7 +288,7 @@ export function createCloudDailyNotebook<File extends DailyRemoteFile, State ext
     startEvents: (target: NotebookTarget, onChanged: Parameters<typeof startCloudDailyEvents>[2],
       onError: (message: string) => void, onReady: () => void) => startCloudDailyEvents(target, assertTarget, onChanged, onError, onReady),
     pull: async (target: NotebookTarget, options: SyncPullOptions) => {
-      const imported = !options.dayIds && !options.force && (await readMigration())?.complete && await importLegacyEdits(target)
+      const imported = !options.skipDirty && !options.dayIds && !options.force && (await readMigration())?.complete && await importLegacyEdits(target)
       const result = await engine.pullDailyNotebook(target, options)
       if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') void flushDailyEvents(target, assertTarget)
       return imported ? { ...result, status: 'pulled' as const } : result
