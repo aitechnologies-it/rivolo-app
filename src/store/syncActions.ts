@@ -133,6 +133,16 @@ export const blockedPushMessage = (reason: 'remote_missing' | 'remote_changed', 
 export const recordBlockedPush = (reason: 'remote_missing' | 'remote_changed') =>
   recordSyncAttention('push', blockedPushMessage(reason), { blocked: true })
 
+// A refused sign-in stores connected: false; the shell warns from the stored
+// status, so it is read again at once. The run's own error still surfaces.
+const reloadSyncStateAfterFailure = async () => {
+  try {
+    await useSyncStore.getState().loadState()
+  } catch (error) {
+    console.error('[Sync state reload failed]', error)
+  }
+}
+
 export const pullFromSyncAndRefresh = async (options?: {
   force?: boolean
   allowUnsafeImport?: boolean
@@ -157,9 +167,9 @@ export const pullFromSyncAndRefresh = async (options?: {
       allowUnsafeImport: options?.allowUnsafeImport,
       ...(options?.dayIds ? { dayIds: options.dayIds } : {}),
     }) } catch (error) {
-      if (workspace.isActive() && usesDailySync()) {
-        await useDaysStore.getState().loadTimeline({ preserveWindow: true })
-        await useSyncStore.getState().loadState()
+      if (workspace.isActive()) {
+        if (usesDailySync()) await useDaysStore.getState().loadTimeline({ preserveWindow: true })
+        await reloadSyncStateAfterFailure()
       }
       throw error
     }
@@ -183,7 +193,11 @@ export const pushToSyncAndRefresh = async (force = false, workspaceId?: string, 
   const workspace = bindWorkspace(workspaceId)
   return enqueueSyncOperation('push', async () => {
     requirePrimarySyncTab()
-    const result = await workspace.sync.pushToSync(force)
+    let result
+    try { result = await workspace.sync.pushToSync(force) } catch (error) {
+      if (workspace.isActive()) await reloadSyncStateAfterFailure()
+      throw error
+    }
     if (!workspace.isActive()) return result
     if (result.status === 'pushed' && result.localUpdated) {
       await useDaysStore.getState().loadTimeline({ preserveWindow: true })

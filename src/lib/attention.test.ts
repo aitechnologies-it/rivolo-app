@@ -11,15 +11,19 @@ describe('buildAttentionItems', () => {
   })
 
   // A lost sign-in leaves the provider chosen, and nothing else reports it.
-  it('warns when the chosen provider is no longer signed in, in place of its sync error', () => {
-    const items = buildAttentionItems({ persistFailureMessage: null, syncAttentionMessage: 'Team: OneDrive authorization failed.',
-      setupNotices: [], activeSyncProvider: 'onedrive', syncConnected: false, workspaceName: 'Team' })
-    expect(items).toEqual([expect.objectContaining({
-      id: 'sync-disconnected',
-      title: 'Team notebook is disconnected',
-      description: 'Sign in to OneDrive again to sync. Until then, notes stay on this device.',
-    })])
-    expect(getAttentionSettingsHref(items[0])).toBe('/settings?syncProvider=onedrive#settings-sync')
+  it('warns when the chosen provider is no longer signed in, keeping the reason beside it', () => {
+    const items = buildAttentionItems({ persistFailureMessage: null,
+      syncAttentionMessage: 'Team: OneDrive is signed in to a different account than this workspace uses.',
+      setupNotices: [], activeSyncProvider: 'onedrive', syncConnected: false, workspaceRole: 'team', workspaceName: 'Team' })
+    expect(items.map((item) => [item.id, item.title, item.description])).toEqual([
+      ['sync-disconnected', 'Team notebook is disconnected', 'Sign in to OneDrive again to sync. Until then, notes stay on this device.'],
+      ['sync-attention', 'Sync needs attention', 'Team: OneDrive is signed in to a different account than this workspace uses.'],
+    ])
+    // All shows both notebooks, so the link names the one to open.
+    expect(items.map(getAttentionSettingsHref)).toEqual([
+      '/settings?syncProvider=onedrive&workspace=team#settings-sync',
+      '/settings?syncProvider=onedrive&workspace=team#settings-sync',
+    ])
   })
 
   it('names the provider when there are no workspaces, and says nothing once connected', () => {

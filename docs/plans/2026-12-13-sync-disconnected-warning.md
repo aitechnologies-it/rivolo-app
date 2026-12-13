@@ -21,9 +21,10 @@ A deliberate Disconnect in Settings clears the active provider (`disconnectProvi
 - New attention item `sync-disconnected` when the shown notebook has a provider chosen and its status is not connected.
   - Title: "Team notebook is disconnected" (or Personal) with workspaces; "OneDrive is disconnected" (provider label) without.
   - Description: "Sign in to OneDrive again to sync. Until then, notes stay on this device."
-  - Links to Settings → Sync for that provider, where Connect is offered.
+  - Links to Settings → Sync for that provider and notebook (`?workspace=`), where Connect is offered. All view needs the notebook in the link, because Settings selects none there.
   - Not dismissible. It is derived from stored state, so it survives reloads and clears itself once reconnected.
-- It supersedes `sync-attention` while disconnected: any pending error is resolved by signing in again, and two amber items for one cause are noise.
+- A `sync-attention` error stays beside it. It can say why the sign-in was lost, such as an account mismatch that names the account to use.
+- A failed pull or push reads the stored sync status again (`src/store/syncActions.ts`), so the warning appears as soon as a run is refused, not only after a reload.
 - Mobile menu: the warning takes the place of Pull and Push, which cannot run while disconnected (same treatment as the refused-push case).
 - Settings shows it as a banner like the other non-setup items.
 
@@ -43,12 +44,13 @@ Other possible causes (workspace credential migration, missing or unreadable coo
 
 ## Tests
 
-- `src/lib/attention.test.ts`: the item appears for a chosen but disconnected provider, names the notebook, and replaces the sync error.
+- `src/lib/attention.test.ts`: the item appears for a chosen but disconnected provider, names the notebook, keeps the sync error beside it, and links to the notebook.
+- `src/store/syncActions.test.ts`: a failed pull or push reloads the sync status.
 - `src/components/AppShell.test.tsx`: the shell reads the stored status, so the warning shows without any sync error and clears on reconnect. Four existing fixtures picked a provider without marking it connected; they now say `connected: true`, which is what they describe.
 - `src/components/app-shell/MobileMenu.test.tsx`: the warning replaces Pull and Push.
-- `tests/e2e/sync-disconnected.spec.ts` (Chromium desktop and WebKit iPhone 13): a real Dropbox connection whose token refresh is refused with 401 shows the warning on the Timeline, keeps it after a reload, and links to Connect. It fails with the shell wiring removed.
+- `tests/e2e/sync-disconnected.spec.ts` (Chromium desktop and WebKit iPhone 13): a real Dropbox connection whose token refresh is refused with 401 shows the warning on the Timeline, keeps it after a reload, and links to Connect, also from All view on desktop. It fails with the shell wiring or the notebook link removed.
 - `src/test/connectionSlots.test.ts`: for OneDrive, Dropbox and Google Drive, a refused code returns 400 without touching the cookie, and the stored sign-in still refreshes. It fails against the old handlers.
-- `npm test`: 1145 passed. Lint and type checks (app and Functions) pass.
+- `npm test`: 1146 passed. Lint and type checks (app and Functions) pass.
 
 ## Not done
 

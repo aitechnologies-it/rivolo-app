@@ -32,7 +32,7 @@ test('a lost sign-in warns on the Timeline until the provider reconnects', async
   const warning = await openAttention(page, isMobile)
   await expect(warning).toBeVisible()
   await expect(warning).toContainText('Sign in to Dropbox again to sync. Until then, notes stay on this device.')
-  await expect(warning).toHaveAttribute('href', '/settings?syncProvider=dropbox#settings-sync')
+  await expect(warning).toHaveAttribute('href', /^\/settings\?syncProvider=dropbox(&workspace=personal)?#settings-sync$/)
   if (isMobile) {
     // Neither direction runs without a sign-in, so the warning takes their place.
     await expect(page.getByRole('button', { name: /^Pull,/ })).toHaveCount(0)
@@ -46,5 +46,17 @@ test('a lost sign-in warns on the Timeline until the provider reconnects', async
 
   await warning.click()
   await expect(page).toHaveURL(/\/settings\?syncProvider=dropbox(&workspace=\w+)?#settings-sync$/)
+  await expect(page.getByRole('button', { name: 'Connect Dropbox', exact: true })).toBeVisible()
+
+  // All shows both notebooks, so the warning's link must name the one to open.
+  // Phones hide sync notices in All; the desktop popover keeps them.
+  if (isMobile) return
+  await page.goto('/')
+  const chooser = page.getByRole('button', { name: /^Change workspace/ })
+  if (!(await chooser.count())) return
+  await chooser.click()
+  await page.getByRole('menuitemradio', { name: /^All/ }).click()
+  await (await openAttention(page, isMobile)).click()
+  await expect(page).toHaveURL(/workspace=personal/)
   await expect(page.getByRole('button', { name: 'Connect Dropbox', exact: true })).toBeVisible()
 })
