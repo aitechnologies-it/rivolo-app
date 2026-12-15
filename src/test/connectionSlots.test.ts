@@ -34,6 +34,16 @@ const cookiePair = (header: string) => header.split(';')[0]
 afterEach(() => vi.unstubAllGlobals())
 
 describe('per-workspace provider sign-ins', () => {
+  it('keeps the workspace cookie unchanged when Dropbox omits the account ID', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ access_token: 'access', refresh_token: 'refresh', expires_in: 3600 }))
+    const result = await dropboxExchange({
+      request: request('https://rivolo.test/api/dropbox/exchange', { slot: TEAM, body: { code: 'code', codeVerifier: 'verifier' } }),
+      env: dropboxEnv,
+    } as never) as Response
+    expect(result.status).toBe(502)
+    expect(result.headers.has('Set-Cookie')).toBe(false)
+  })
+
   it('refreshes only the named workspace sign-in and leaves the original one alone', async () => {
     const url = 'https://rivolo.test/api/onedrive/token'
     const base = oneDriveCookieConfig(oneDriveEnv)
