@@ -10,6 +10,7 @@ type DropboxTokenResponse = {
   access_token?: string
   expires_in?: number
   refresh_token?: string
+  account_id?: string
   error?: string
   error_description?: string
 }
