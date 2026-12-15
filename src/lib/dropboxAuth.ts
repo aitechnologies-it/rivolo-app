@@ -121,7 +121,11 @@ const exchangeAuthorizationCode = async (code: string, codeVerifier: string, wor
     body: JSON.stringify({ code, codeVerifier }),
   })
   if (!response.ok) throw await parseApiError(response, 'Dropbox connect failed.')
-  return (await response.json()) as TokenPayload
+  const token = (await response.json()) as TokenPayload & { accountId: string }
+  if (typeof token.accountId !== 'string' || !token.accountId.trim()) {
+    throw new Error('Dropbox did not return an account ID. Please reconnect.')
+  }
+  return token
 }
 
 // The workspace that started the sign-in waiting for this tab's callback.
@@ -133,7 +137,7 @@ export type DropboxAuthState = {
 }
 
 // StrictMode replays the callback effect; both runs share one exchange.
-let completion: { code: string; state: string | null; promise: Promise<string | null> } | null = null
+let completion: { code: string; state: string | null; promise: Promise<string> } | null = null
 
 // Each workspace has its own Dropbox sign-in, so its own access token cache.
 export const createDropboxAuth = ({ getDropboxState, updateDropboxState }: DropboxAuthState, workspaceId?: string) => {
@@ -144,8 +148,7 @@ export const createDropboxAuth = ({ getDropboxState, updateDropboxState }: Dropb
     disconnect: () => updateDropboxState({ connected: false }),
   })
 
-  // Resolves with the verified Dropbox account, or null when it could not be read.
-  const completeAuth = async (code: string, returnedState: string | null): Promise<string | null> => {
+  const completeAuth = async (code: string, returnedState: string | null): Promise<string> => {
     const oauthSession = loadOAuthSession()
     if (!oauthSession) {
       throw new Error('Dropbox login expired. Please try again.')
@@ -157,20 +160,14 @@ export const createDropboxAuth = ({ getDropboxState, updateDropboxState }: Dropb
 
     const token = await exchangeAuthorizationCode(code, oauthSession.codeVerifier, workspaceId)
     setToken(token)
-    // A new credential may belong to another account than the last one.
-    await updateDropboxState({ connected: true, accountId: null, accountEmail: null, accountName: null })
-    try {
-      const account = await fetchDropboxAccount(token.accessToken)
-      await updateDropboxState({
-        accountId: account.account_id,
-        accountEmail: account.email,
-        accountName: account.name.display_name,
-      })
-      return account.account_id
-    } catch {
-      // Account metadata is optional; the Dropbox grant itself is enough to sync.
-      return null
+    await updateDropboxState({ connected: true, accountId: token.accountId, accountEmail: null, accountName: null })
+
+    // Only display labels depend on the optional profile lookup.
+    const account = await fetchDropboxAccount(token.accessToken).catch(() => null)
+    if (account?.account_id === token.accountId) {
+      await updateDropboxState({ accountEmail: account.email, accountName: account.name?.display_name ?? null })
     }
+    return token.accountId
   }
 
   const completeDropboxAuth = (code: string, returnedState: string | null) => {
