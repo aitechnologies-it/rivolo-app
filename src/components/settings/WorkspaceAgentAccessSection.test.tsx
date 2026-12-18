@@ -110,7 +110,7 @@ describe('WorkspaceAgentAccessSection', () => {
     vi.unstubAllGlobals()
   })
 
-  it('starts unchecked and approves only explicitly selected notebooks', async () => {
+  it('shows both synced notebooks checked by default and approves both in one step', async () => {
     render(
       <WorkspaceAgentAccessSection
         {...baseProps}
@@ -120,19 +120,14 @@ describe('WorkspaceAgentAccessSection', () => {
 
     expect(screen.getByText('Dropbox · personal@example.test · /personal.md')).toBeVisible()
     expect(screen.getByText('OneDrive · ari@aitechnologies.it · AIT Notes')).toBeVisible()
-    const personalCheckbox = screen.getByLabelText('Include Personal in Agent access')
-    const teamCheckbox = screen.getByLabelText('Include Team in Agent access')
-    expect(personalCheckbox).not.toBeChecked()
-    expect(teamCheckbox).not.toBeChecked()
-    expect(screen.getByRole('button', { name: 'Enable Agent access' })).toBeDisabled()
+    expect(screen.getByLabelText('Include Personal in Agent access')).toBeChecked()
+    expect(screen.getByLabelText('Include Team in Agent access')).toBeChecked()
 
-    await userEvent.click(personalCheckbox)
-    await userEvent.click(teamCheckbox)
     await userEvent.click(screen.getByRole('button', { name: 'Enable Agent access' }))
     expect(baseProps.onEnableSelected).toHaveBeenCalledExactlyOnceWith(['personal', 'team'])
   })
 
-  it('clears chosen roles on enable or unready and hides Retry when the selection changes', async () => {
+  it('hides Retry when selection changes and resets unchecked overrides on enable or unready', async () => {
     const failure = {
       requestedRoles: ['personal', 'team'] as ('personal' | 'team')[],
       role: 'team' as const,
@@ -149,18 +144,20 @@ describe('WorkspaceAgentAccessSection', () => {
       />,
     )
 
-    // With nothing checked, Retry must stay hidden so a click cannot grant unchecked access.
+    // With both ready workspaces checked matching requestedRoles, Retry is visible.
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
+
+    // Unchecking Team hides Retry so a click cannot grant access to an unchecked workspace.
+    await userEvent.click(screen.getByLabelText('Include Team in Agent access'))
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
-    await userEvent.click(screen.getByLabelText('Include Personal in Agent access'))
-    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+
+    // Re-checking Team restores Retry.
     await userEvent.click(screen.getByLabelText('Include Team in Agent access'))
     expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
 
-    // Unchecking Team hides Retry again.
-    await userEvent.click(screen.getByLabelText('Include Team in Agent access'))
-    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
-
-    // Becoming unready prunes a previously chosen role.
+    // Unchecking Personal then becoming unready resets that override once Personal is ready again.
+    await userEvent.click(screen.getByLabelText('Include Personal in Agent access'))
+    expect(screen.getByLabelText('Include Personal in Agent access')).not.toBeChecked()
     rerender(
       <WorkspaceAgentAccessSection
         {...baseProps}
@@ -169,11 +166,11 @@ describe('WorkspaceAgentAccessSection', () => {
       />,
     )
     rerender(<WorkspaceAgentAccessSection {...baseProps} view={disabledView} />)
-    expect(screen.getByLabelText('Include Personal in Agent access')).not.toBeChecked()
-
-    // Switching to enabled clears chosen roles so a subsequent disable starts unchecked.
-    await userEvent.click(screen.getByLabelText('Include Personal in Agent access'))
     expect(screen.getByLabelText('Include Personal in Agent access')).toBeChecked()
+
+    // Switching to enabled clears unchecked overrides so a subsequent disable starts checked again.
+    await userEvent.click(screen.getByLabelText('Include Personal in Agent access'))
+    expect(screen.getByLabelText('Include Personal in Agent access')).not.toBeChecked()
     rerender(
       <WorkspaceAgentAccessSection
         {...baseProps}
@@ -188,7 +185,7 @@ describe('WorkspaceAgentAccessSection', () => {
       />,
     )
     rerender(<WorkspaceAgentAccessSection {...baseProps} view={disabledView} />)
-    expect(screen.getByLabelText('Include Personal in Agent access')).not.toBeChecked()
+    expect(screen.getByLabelText('Include Personal in Agent access')).toBeChecked()
   })
 
   it('enables Team alone when Personal is kept on the device only', async () => {
@@ -201,12 +198,11 @@ describe('WorkspaceAgentAccessSection', () => {
     )
 
     expect(screen.getByLabelText('Include Personal in Agent access')).toBeDisabled()
-    expect(screen.getByLabelText('Include Team in Agent access')).not.toBeChecked()
+    expect(screen.getByLabelText('Include Team in Agent access')).toBeChecked()
     expect(screen.getByText(/Kept on this device only/)).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Connect Personal' }))
     expect(baseProps.onOpenWorkspaceSync).toHaveBeenCalledExactlyOnceWith('personal')
 
-    await userEvent.click(screen.getByLabelText('Include Team in Agent access'))
     await userEvent.click(screen.getByRole('button', { name: 'Enable Agent access' }))
     expect(baseProps.onEnableSelected).toHaveBeenCalledExactlyOnceWith(['team'])
   })
