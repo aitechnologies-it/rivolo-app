@@ -326,12 +326,13 @@ describe('OneDrive daily notebook sync', () => {
     expect(await (await import('./oneDrive')).pushToOneDrive()).toEqual({ status: 'clean' })
     expect(graph.counters.commits).toEqual([])
   })
-  it('propagates an explicit deletion and queues a folder invalidation', async () => {
+  it('propagates an explicit deletion and queues a per-day deletion notice, including after a lost deletion reply', async () => {
     await baseline(doc('Delete me'))
     await (await import('./dayRepository')).deleteDay(id)
     await (await import('./oneDrive')).pushToOneDrive()
     expect(graph.texts.has(`file-${id}`)).toBe(false)
-    expect((await (await import('./oneDriveDailyState')).readDailyOutbox(await target()))[0].entry.event.type).toBe('inventory-invalidated')
+    expect((await (await import('./oneDriveDailyState')).readDailyOutbox(await target()))[0].entry.event)
+      .toMatchObject({ type: 'day-changed', dayId: id, item: `/drives/drive/items/file-${id}`, deleted: true })
   })
   it('confirms a missing remote file by ID before deleting a clean local day, but keeps a new local edit', async () => {
     await baseline(doc('Gone'))

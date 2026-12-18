@@ -30,7 +30,7 @@ import {
   refreshGoogleAccessToken,
 } from '../functions/_lib/googleOAuth.js'
 import { refreshOneDriveAccessToken, toPublicOneDriveError } from '../functions/_lib/oneDriveOAuth.js'
-import { roomName } from '../functions/_lib/oneDriveNotebook.js'
+import { oneDriveDailyRoomName } from '../functions/_lib/oneDriveNotebook.js'
 import { relayFetch } from '../functions/_lib/oneDriveRelay.js'
 import {
   createHostedDailyNotes,
@@ -403,7 +403,7 @@ const publishOneDriveDay = async (
 ) => {
   try {
     if (!relay) throw new Error('Missing relay binding.')
-    const room = await roomName(`daily:${folder}`)
+    const room = await oneDriveDailyRoomName(folder)
     const channel = relay.get(relay.idFromName(room))
     const response = await relayFetch(channel, '/publish', {
       method: 'POST',

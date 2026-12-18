@@ -7,6 +7,7 @@ vi.mock('./oneDriveDailyState', () => ({
   assertTarget: async () => {}, persistDailyCheckpoint: state.persist,
   readDailyOutbox: async () => [...state.rows],
   acknowledgeDailyEvent: async (_context: string, item: string) => { state.rows = state.rows.filter((row) => row.item !== item) },
+  targetKey: (t: { provider?: string; account: string | null; folder: string }) => JSON.stringify([t.provider ?? 'onedrive', t.account, t.folder]),
 }))
 const target = { folder: '/drives/d/items/notebook', account: 'alice', generation: 1 }
 const row = (item: string, dayId: string) => ({ item, value: dayId, entry: { context: 'c', event: { type: 'day-changed', dayId, item, revision: 'v2' } } })
@@ -73,5 +74,37 @@ it('drains a second notification queued while the first publish is in flight', a
   }).mockResolvedValue(new Response(null, { status: 204 }))
   await events.flushDailyOneDriveEvents(target)
   expect(state.fetch).toHaveBeenCalledTimes(2)
+  expect(state.rows).toHaveLength(0)
+})
+
+it('honors Retry-After across new uploads and isolates retry backoff per notebook target', async () => {
+  vi.doMock('./oneDriveAuth', () => ({ authorizedOneDriveFetch: state.fetch }))
+  const events = await import('./oneDriveEvents')
+  const firstTarget = { provider: 'onedrive' as const, folder: '/drives/d/items/first', account: 'alice', generation: 1 }
+  const secondTarget = { provider: 'onedrive' as const, folder: '/drives/d/items/second', account: 'alice', generation: 2 }
+  state.rows = [row('/drives/d/items/one', '2026-09-30')]
+  state.fetch
+    .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '30' } }))
+    .mockResolvedValue(new Response(null, { status: 204 }))
+
+  await events.flushDailyOneDriveEvents(firstTarget)
+  expect(state.fetch).toHaveBeenCalledTimes(1)
+
+  // A new upload on the same backed-off target does not cancel the Retry-After timer.
+  state.rows.push(row('/drives/d/items/two', '2026-10-01'))
+  await events.flushDailyOneDriveEvents(firstTarget)
+  expect(state.fetch).toHaveBeenCalledTimes(1)
+
+  // A different notebook target is NOT blocked by the first target's retry timer.
+  await events.flushDailyOneDriveEvents(secondTarget)
+  expect(state.fetch).toHaveBeenCalledTimes(3)
+  expect(state.rows).toHaveLength(0)
+
+  // Re-queue on firstTarget and verify the scheduled Retry-After timer drains at 30s.
+  state.rows = [row('/drives/d/items/three', '2026-10-02')]
+  await vi.advanceTimersByTimeAsync(29_000)
+  expect(state.fetch).toHaveBeenCalledTimes(3)
+  await vi.advanceTimersByTimeAsync(1_500)
+  expect(state.fetch).toHaveBeenCalledTimes(4)
   expect(state.rows).toHaveLength(0)
 })

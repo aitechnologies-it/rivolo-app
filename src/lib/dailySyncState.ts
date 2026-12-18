@@ -56,9 +56,36 @@ export const writeDayInDatabase = (db: RivoloDatabase, id: string, content: stri
 
 export type NotebookProgress = { inventoryComplete: boolean; loaded: number; total: number; lastReconciledAt: number | null; completedOnce?: boolean }
 
-export type DailyEvent = { type: 'day-changed'; dayId: string; item: string; revision: string } | { type: 'inventory-invalidated'; revision: string }
+export type DailyEvent =
+  | { type: 'day-changed'; dayId: string; item?: string; revision: string; deleted?: true }
+  | { type: 'inventory-invalidated'; revision: string }
 
 export type OutboxEntry = { context: string; folder: string; account: string | null; event: DailyEvent }
+
+// During a long relay outage, one request to check every day replaces more
+// notices than this.
+export const MAX_QUEUED_EVENTS = 50
+const WHOLE_NOTEBOOK = 'inventory'
+
+const queueDailyEventInDatabase = (db: RivoloDatabase, target: NotebookTarget, event: DailyEvent) => {
+  const context = targetKey(target)
+  const write = (item: string, nextEvent: DailyEvent) => {
+    const entry: OutboxEntry = { context, folder: target.folder, account: target.account, event: nextEvent }
+    executeSql(db, 'INSERT INTO onedrive_outbox VALUES (?, ?, ?) ON CONFLICT(context, item) DO UPDATE SET value = excluded.value',
+      [context, item, JSON.stringify(entry)])
+  }
+  const slot = event.type === 'day-changed' ? (event.item ?? event.dayId) : WHOLE_NOTEBOOK
+  const others = queryFirstRow<{ total: number; whole: number | null }>(db,
+    'SELECT COUNT(*) AS total, SUM(item = ?) AS whole FROM onedrive_outbox WHERE context = ? AND item != ?',
+    [WHOLE_NOTEBOOK, context, slot])
+  if (event.type === 'day-changed' && !others?.whole && (others?.total ?? 0) < MAX_QUEUED_EVENTS) {
+    write(slot, event)
+    return
+  }
+  // A new revision each time, so finishing an earlier send cannot clear it.
+  executeSql(db, 'DELETE FROM onedrive_outbox WHERE context = ?', [context])
+  write(WHOLE_NOTEBOOK, event.type === 'day-changed' ? { type: 'inventory-invalidated', revision: crypto.randomUUID() } : event)
+}
 
 type DailyDatabase = Pick<DatabaseRuntime, 'flushDatabaseSave' | 'queryAll' | 'queryOne' | 'run' | 'runAtomicDatabaseMutation'>
 type DailySettings = Pick<typeof legacySettings, 'getJsonSetting' | 'setJsonSetting'>
@@ -144,12 +171,12 @@ export const createDailySyncState = (
   }
 
   const queueDailyEvent = async (target: NotebookTarget, event: DailyEvent) => {
-    const entry: OutboxEntry = { context: targetKey(target), folder: target.folder, account: target.account, event }
-    await run('INSERT INTO onedrive_outbox VALUES (?, ?, ?) ON CONFLICT(context, item) DO UPDATE SET value = excluded.value',
-      [entry.context, event.type === 'day-changed' ? event.item : 'inventory', JSON.stringify(entry)])
+    await runAtomicDatabaseMutation((db) => {
+      queueDailyEventInDatabase(db, target, event)
+    })
   }
   const readDailyOutbox = async (target: NotebookTarget) => {
-    const rows = await queryAll<{ item: string; value: string }>('SELECT item, value FROM onedrive_outbox WHERE context = ?', [targetKey(target)])
+    const rows = await queryAll<{ item: string; value: string }>('SELECT item, value FROM onedrive_outbox WHERE context = ? ORDER BY rowid', [targetKey(target)])
     return rows.map((row) => ({ item: row.item, value: row.value, entry: JSON.parse(row.value) as OutboxEntry }))
   }
   const acknowledgeDailyEvent = async (context: string, item: string, value: string) =>
@@ -160,11 +187,7 @@ export const createDailySyncState = (
     await runAtomicDatabaseMutation((db) => {
       assertTargetInDatabase(db, target)
       writeDailyStateInDatabase(db, target, state)
-      if (event) {
-        const entry: OutboxEntry = { context: targetKey(target), folder: target.folder, account: target.account, event }
-        executeSql(db, 'INSERT INTO onedrive_outbox VALUES (?, ?, ?) ON CONFLICT(context, item) DO UPDATE SET value = excluded.value',
-          [entry.context, event.type === 'day-changed' ? event.item : 'inventory', JSON.stringify(entry)])
-      }
+      if (event) queueDailyEventInDatabase(db, target, event)
     })
     await persistDailyCheckpoint()
   }
