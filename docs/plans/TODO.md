@@ -2,6 +2,7 @@
 
 | Plan | Status | Blockers |
 | --- | --- | --- |
+| [Backport sync, editing, OneDrive, relay, and Agent Access hardening](2026-12-18-backport-diegobit-sync-hardening.md) | in progress (PR 0) | PRs 1, 2, 3 & 4b need MCP Worker deploy; PR 3 needs `workers/onedrive-events` deployed before Pages + MCP Worker; physical iOS/PWA and live Microsoft account checks |
 | [Warn when sync is disconnected](2026-12-13-sync-disconnected-warning.md) | implemented, PR open | Physical iOS Safari and installed PWA checks |
 | [Settings edits the selected notebook](2026-12-03-settings-notebook-target.md) | merged to `dev` in #77 | Physical iOS Safari and installed PWA checks; live provider sign-ins |
 | [AIT Rivolo · Personal and Team workspaces](2026-11-28-personal-and-team-workspaces.md) | wip | Live rollout requires configured AIT identity, model credentials and budget, and Team folder. |
