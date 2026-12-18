@@ -8,7 +8,10 @@ export const createGraphFixture = () => {
   const counters = { bytes: 0, downloads: [] as string[], commits: [] as string[] }
   const folder = '/drives/drive/items/notebook'
   const addFolder = (id: string, name: string, parent: string) => {
-    const item = { id, name, eTag: 'v1', folder: {}, parentReference: { driveId: 'drive', id: parent } }
+    const item = {
+      id, name, eTag: 'v1', folder: {},
+      ...(parent ? { parentReference: { driveId: 'drive', id: parent } } : { root: {}, parentReference: { driveId: 'drive' } }),
+    }
     items.set(`/drives/drive/items/${id}`, item)
     return item
   }
@@ -40,6 +43,10 @@ export const createGraphFixture = () => {
   let failDay: string | null = null
   let driveType = 'personal'
   let ignoreConditions = false
+  let ignoredCondition: 'If-Match' | 'If-None-Match' | null = null
+  let undeferredStatus: 200 | 201 | null = null
+  let earlyReply: ((item: DriveItem) => unknown) | null = null
+  let nextSession = 0
   let afterBytes: (() => Promise<void>) | null = null
   const handle = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input)
@@ -58,8 +65,18 @@ export const createGraphFixture = () => {
       if (method === 'DELETE') { sessions.delete(url); return new Response(null, { status: 204 }) }
       session.text += new TextDecoder().decode(init?.body as Uint8Array)
       counters.bytes += (init?.body as Uint8Array).byteLength
-      await afterBytes?.()
-      afterBytes = null
+      if (/^\d{4}-\d{2}-\d{2}\.md$/.test(session.name)) { await afterBytes?.(); afterBytes = null }
+      if (undeferredStatus || earlyReply) {
+        const current = lookupPath(session.address)
+        const parent = current?.parentReference?.id ?? lookupPath(session.address.split(':/')[0])!.id
+        const id = current?.id ?? `probe-${items.size}`
+        const item = { id, name: session.name, eTag: `v${Number(current?.eTag.slice(1) ?? 0) + 1}`, file: {}, parentReference: { driveId: 'drive', id: parent }, '@microsoft.graph.downloadUrl': `https://download.test/${id}` }
+        items.set(`/drives/drive/items/${id}`, item)
+        texts.set(id, session.text)
+        const status = undeferredStatus ?? 201
+        const payload = earlyReply ? earlyReply(item) : { id, name: item.name, file: {} }
+        return payload === null ? new Response(null, { status }) : Response.json(payload, { status })
+      }
       return Response.json({ nextExpectedRanges: [] }, { status: 202 })
     }
     const address = url.replace('https://graph.microsoft.com/v1.0', '').split('?')[0]
@@ -90,7 +107,7 @@ export const createGraphFixture = () => {
       const target = address.replace('/createUploadSession', '')
       const current = lookupPath(target)
       if (current && headers.get('If-Match') && current.eTag !== headers.get('If-Match')) return new Response(null, { status: 412 })
-      const sessionUrl = `https://upload.test/${sessions.size + 1}`
+      const sessionUrl = `https://upload.test/${++nextSession}`
       sessions.set(sessionUrl, { address: target, name: body.item.name, text: '' })
       return Response.json({ uploadUrl: sessionUrl })
     }
@@ -99,12 +116,24 @@ export const createGraphFixture = () => {
       const session = sessions.get(body['@microsoft.graph.sourceUrl'])!
       if (session.name.includes(failDay ?? 'no-failure')) return new Response(null, { status: 500 })
       const current = lookupPath(address)
-      if (current && (headers.get('If-None-Match') === '*' || current.eTag !== headers.get('If-Match'))) return new Response(null, { status: 412 })
-      if (!current && headers.has('If-Match')) return new Response(null, { status: 404 })
-      const dayId = session.name.slice(0, -3)
-      const updated = addDay(dayId, session.text, `v${Number(current?.eTag.slice(1) ?? 0) + 1}`, current?.parentReference?.id ?? lookupPath(address.split(':/')[0])?.id)
-      counters.commits.push(dayId)
-      return Response.json(updated)
+      const ignoreNoneMatch = ignoreConditions || ignoredCondition === 'If-None-Match'
+      const ignoreMatch = ignoreConditions || ignoredCondition === 'If-Match'
+      if (!ignoreNoneMatch && current && headers.get('If-None-Match') === '*') return new Response(null, { status: 412 })
+      if (!ignoreMatch && current && headers.has('If-Match') && current.eTag !== headers.get('If-Match')) return new Response(null, { status: 412 })
+      if (!ignoreMatch && !current && headers.has('If-Match')) return new Response(null, { status: 404 })
+      const eTag = `v${Number(current?.eTag.slice(1) ?? 0) + 1}`
+      const parent = current?.parentReference?.id ?? lookupPath(address.split(':/')[0])?.id
+      if (session.name.endsWith('.md')) {
+        const dayId = session.name.slice(0, -3)
+        const updated = addDay(dayId, session.text, eTag, parent)
+        counters.commits.push(dayId)
+        return Response.json(updated)
+      }
+      const id = current?.id ?? `probe-${items.size}`
+      const item = { id, name: session.name, eTag, file: {}, parentReference: { driveId: 'drive', id: parent }, '@microsoft.graph.downloadUrl': `https://download.test/${id}` }
+      items.set(`/drives/drive/items/${id}`, item)
+      texts.set(id, session.text)
+      return Response.json(item)
     }
     if (method === 'DELETE') {
       const item = items.get(address)
@@ -115,7 +144,8 @@ export const createGraphFixture = () => {
       return new Response(null, { status: 204 })
     }
     if (address.endsWith('/children')) {
-      const parent = lookupPath(address.replace('/children', ''))!
+      const parent = lookupPath(address.replace('/children', ''))
+      if (!parent) return new Response(null, { status: 404 })
       if (method === 'POST') {
         const { name } = JSON.parse(init?.body as string)
         if ([...items.values()].some((item) => item.parentReference?.id === parent.id && item.name === name)) return new Response(null, { status: 409 })
@@ -128,6 +158,9 @@ export const createGraphFixture = () => {
   })
   return { folder, addDay, addFolder, items, texts, counters, fetch: handle,
     setDriveType: (type: string) => { driveType = type }, ignoreConditions: () => { ignoreConditions = true },
+    ignoreCommitCondition: (header: 'If-Match' | 'If-None-Match') => { ignoredCondition = header },
+    setUndeferredStatus: (status: 200 | 201 | null) => { undeferredStatus = status },
+    commitEarly: (reply: (item: DriveItem) => unknown, status: 200 | 201 = 201) => { earlyReply = reply; undeferredStatus = status },
     setFailure: (dayId: string | null) => { failDay = dayId },
     afterBytes: (callback: () => Promise<void>) => { afterBytes = callback } }
 }

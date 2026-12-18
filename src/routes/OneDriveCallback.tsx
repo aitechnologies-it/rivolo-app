@@ -36,9 +36,21 @@ export default function OneDriveCallback() {
         const settingsPath = isOneDriveSetupSignIn(state) ? null : await settingsPathForCallback(workspaceId)
         if (!settingsPath) await openWorkspaceForCallback(workspaceId)
         // First-run setup also gives Team its own copy of this sign-in.
+        const providers = getWorkspaceProviders(workspaceId)
+        const activeProviderBefore = await providers.sync.getActiveProviderId()
         const alsoConnect = await oneDriveSetupConnections(workspaceId, state)
-        const signIn = await getWorkspaceProviders(workspaceId).oneDriveAuth.completeOneDriveAuth(code, state, alsoConnect)
-        await getWorkspaceProviders(workspaceId).sync.setActiveProviderId('onedrive')
+        const signIn = await providers.oneDriveAuth.completeOneDriveAuth(code, state, alsoConnect)
+        // Revalidate before activating OneDrive: another tab may have switched
+        // providers or altered OneDrive settings during redirect, exchange, or /me.
+        const expectedProvider = signIn.startedActiveProvider !== undefined ? signIn.startedActiveProvider : activeProviderBefore
+        const [activeProviderNow, stateNow] = await Promise.all([
+          providers.sync.getActiveProviderId(),
+          providers.oneDriveState.getOneDriveState(),
+        ])
+        if (activeProviderNow !== expectedProvider || activeProviderNow !== activeProviderBefore || stateNow.targetGeneration !== signIn.targetGeneration) {
+          throw new Error('OneDrive settings changed during sign-in. Please connect again.')
+        }
+        await providers.sync.setActiveProviderId('onedrive')
         if (isActiveWorkspace(workspaceId)) {
           await loadOneDriveState()
           await loadSyncState()
@@ -47,7 +59,7 @@ export default function OneDriveCallback() {
           void resyncHiddenNotebook(workspaceId)
         }
         // The first-run setup returns to the timeline; Settings otherwise.
-        const fromSetup = await finishOneDriveSetup(workspaceId, state, signIn.alsoConnected)
+        const fromSetup = await finishOneDriveSetup(workspaceId, state, signIn.alsoConnected, signIn.targetGeneration)
         // First-run only: Agent access turns on once the daily folder exists,
         // and a later reconnect never repeats this.
         if (fromSetup) requestOnboardingAgentAccess(setupRoles)

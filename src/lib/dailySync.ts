@@ -8,7 +8,7 @@ import { markSyncLocalDirty } from './syncDirty'
 import { hashSyncContent } from './syncHash'
 import { DailyPushError, SYNC_PROVIDER_LABELS, type SyncProviderId } from './syncState'
 import { getDailyState, getDayChange, snapshotDayRevisions, listDirtyDays, listDailyStateIds, listDailyErrors, commitDailyCheckpoint,
-  getNotebookProgress, setNotebookProgress, targetKey, applyDailyDocument, writeDailyState, type createDailySyncState, type DailyEvent, type DailyState, type NotebookTarget, type TargetGuard } from './dailySyncState'
+  getNotebookProgress, setNotebookProgress, targetKey, applyDailyDocument, writeDailyState, markKeepDevice, freshDailyState, type createDailySyncState, type DailyEvent, type DailyState, type NotebookTarget, type TargetGuard } from './dailySyncState'
 import type { SyncPullOptions, SyncPushResult } from './sync'
 
 const emptyBase = (id: string, title?: string) => encodeNotebookDay({ dayId: id, humanTitle: title ?? '', contentMd: '' })
@@ -42,7 +42,7 @@ export type DailySyncDriver<File extends DailyRemoteFile> = {
 export type DailySyncStorage = Pick<ReturnType<typeof createDailySyncState>,
   | 'getDailyState' | 'getDayChange' | 'snapshotDayRevisions' | 'listDirtyDays' | 'listDailyStateIds'
   | 'listDailyErrors' | 'commitDailyCheckpoint' | 'getNotebookProgress'
-  | 'setNotebookProgress' | 'applyDailyDocument' | 'writeDailyState'
+  | 'setNotebookProgress' | 'applyDailyDocument' | 'writeDailyState' | 'markKeepDevice'
 > & {
   getDay: typeof getDay
   listAllDays: typeof listAllDays
@@ -58,7 +58,7 @@ const legacyDailySyncStorage = (provider: SyncProviderId): DailySyncStorage => (
   exportMarkdownFromDb: () => exportMarkdownFromDb(),
   getPendingEditorDayIds: () => getPendingEditorDayIds(),
   getDailyState, getDayChange, snapshotDayRevisions, listDirtyDays, listDailyStateIds, listDailyErrors, commitDailyCheckpoint,
-  getNotebookProgress, setNotebookProgress, writeDailyState,
+  getNotebookProgress, setNotebookProgress, writeDailyState, markKeepDevice,
   applyDailyDocument: async (...args) => {
     const revision = await applyDailyDocument(...args)
     await markSyncLocalDirty([args[2]], { excludeProvider: provider })
@@ -73,7 +73,7 @@ export const createDailySync = <File extends DailyRemoteFile>(
   const {
     getDay, listAllDays, saveRollbackBackup, exportMarkdownFromDb, getPendingEditorDayIds,
     getDailyState, getDayChange, snapshotDayRevisions, listDirtyDays, listDailyStateIds, listDailyErrors, commitDailyCheckpoint,
-    getNotebookProgress, setNotebookProgress, applyDailyDocument, writeDailyState,
+    getNotebookProgress, setNotebookProgress, applyDailyDocument, writeDailyState, markKeepDevice,
   } = storage
   const label = SYNC_PROVIDER_LABELS[driver.provider]
   const assertTarget = driver.assertTarget
@@ -83,7 +83,7 @@ export const createDailySync = <File extends DailyRemoteFile>(
     if (!deferredByTarget.has(key)) deferredByTarget.set(key, new Set())
     return deferredByTarget.get(key)!
   }
-  const freshState = (id: string): DailyState => ({ dayId: id, item: null, eTag: null, baseline: null, uploadedHash: null, localRevision: 0, deleted: false })
+  const unresolvedChoice = (id: string) => new Error(`${label} ${id}: keeping this device's copy did not finish, and the cloud copy is different. Both copies are kept. Choose the cloud version or keep this device's days in ${label} settings.`)
   const assertDayUnchanged = async (target: NotebookTarget, id: string, revision: number) => {
     await assertTarget(target)
     if (getPendingEditorDayIds().has(id) || (await getDayChange(id)).revision !== revision) {
@@ -111,13 +111,13 @@ export const createDailySync = <File extends DailyRemoteFile>(
     return text
   }
   const checkpoint = async (target: NotebookTarget, state: DailyState, event?: DailyEvent) => {
-    await commitDailyCheckpoint(target, driver.assertTargetInDatabase, { ...state, error: null, pending: null, deleteUncertain: undefined }, event)
+    await commitDailyCheckpoint(target, driver.assertTargetInDatabase, { ...state, error: null, pending: null, deleteUncertain: undefined, keepDevice: undefined }, event)
   }
   const recordFailure = async (target: NotebookTarget, id: string, error: unknown) => {
     await assertTarget(target)
-    const state = await getDailyState(target, id) ?? freshState(id)
+    const state = await getDailyState(target, id) ?? freshDailyState(id)
     const deleteUncertain = driver.uncertainDeletion?.(error)
-    await commitDailyCheckpoint(target, driver.assertTargetInDatabase, { ...state, error: error instanceof Error ? error.message : `${label} daily sync failed.`,
+    await commitDailyCheckpoint(target, driver.assertTargetInDatabase, { ...state, error: error instanceof Error && error.message ? error.message : `${label} daily sync failed.`,
       ...(deleteUncertain ? { deleteUncertain } : {}) })
   }
 
@@ -129,11 +129,16 @@ export const createDailySync = <File extends DailyRemoteFile>(
     const deferred = deferredFor(target)
     if (pull?.drafts?.has(id) || getPendingEditorDayIds().has(id)) { deferred.add(id); return { uploaded: false, applied: false } }
     deferred.delete(id)
-    const stored = await getDailyState(target, id) ?? freshState(id)
-    // Reaching a point with nothing left to do means an earlier failure for
-    // this day is resolved, even though no checkpoint is otherwise written.
+    const stored = await getDailyState(target, id) ?? freshDailyState(id)
+    // Reaching a point with nothing left to do means an earlier failure or
+    // unfinished keep-device choice for this day is resolved, even though no
+    // checkpoint is otherwise written.
     const settled = async () => {
-      if (stored.error) await commitDailyCheckpoint(target, driver.assertTargetInDatabase, { ...stored, error: null })
+      const { keepDevice, ...state } = stored
+      if (stored.error) await commitDailyCheckpoint(target, driver.assertTargetInDatabase, { ...state, error: null })
+      // Many days can settle at once. If this write is lost, the next pass
+      // finds the copies equal and settles them again.
+      else if (keepDevice) await writeDailyState(target, state, driver.assertTargetInDatabase)
       return { uploaded: false, applied: false }
     }
     const change = await getDayChange(id)
@@ -143,7 +148,7 @@ export const createDailySync = <File extends DailyRemoteFile>(
       deferred.add(id)
       return { uploaded: false, applied: false }
     }
-    if (pull?.skipDirty && (change.revision !== stored.localRevision || stored.pending)) {
+    if (pull?.skipDirty && (change.revision !== stored.localRevision || stored.pending || stored.keepDevice)) {
       return { uploaded: false, applied: false, skipped: true }
     }
     const local = await getDay(id)
@@ -173,6 +178,13 @@ export const createDailySync = <File extends DailyRemoteFile>(
         if (old) throw new Error(`${label} ${id}: file moved or renamed. Restore its path before syncing.`)
       }
       const dirty = change.revision !== stored.localRevision
+      const sameRevision = remote && remote.ref === stored.item && remote.revision === stored.eTag
+      // An unfinished keep-device choice is safe to continue only where the
+      // cloud holds nothing this device has not already seen.
+      const unfinishedChoice = stored.keepDevice && !force
+      if (unfinishedChoice && (change.deleted && dirty
+        ? remote && !sameRevision && !stored.deleteUncertain
+        : !remote && local && stored.item && !stored.deleted)) throw unresolvedChoice(id)
       // A tombstone or a different file at the same path does not authorize
       // deleting the replacement. Only a proven pending creation is ours.
       const unknownRemote = remote && (stored.deleted || remote.ref !== stored.item) &&
@@ -207,9 +219,14 @@ export const createDailySync = <File extends DailyRemoteFile>(
         if (remote && !uploaded) {
           // Fetch and validate before deletion; a local explicit deletion wins
           // against an edit but never removes an unrelated or malformed document.
-          await readRemote(remote, id)
-          try { await driver.remove(remote, () => assertDayUnchanged(target, id, change.revision)) }
-          catch (error) { if (driver.isConflict(error)) continue; throw error }
+          try {
+            await readRemote(remote, id)
+            await driver.remove(remote, () => assertDayUnchanged(target, id, change.revision))
+          } catch (error) {
+            if (!driver.isConflict(error)) throw error
+            if (force) throw unresolvedChoice(id)
+            continue
+          }
           uploaded = true
         }
         await checkpoint(target, { ...stored, item: remote ? remote.ref : stored.item, eTag: null, baseline: null, uploadedHash: null, localRevision: change.revision, deleted: true },
@@ -225,7 +242,7 @@ export const createDailySync = <File extends DailyRemoteFile>(
             // was deleted or access was revoked. Confirm the folder is still
             // there before treating this as one deleted day.
             await driver.assertFolder(target.folder)
-            appliedRevision = await applyDay(target, id, null, change.revision, { ...stored, baseline: null, eTag: null, deleted: true }, backup)
+            appliedRevision = await applyDay(target, id, null, change.revision, { ...stored, baseline: null, eTag: null, deleted: true, keepDevice: undefined }, backup)
             applied = true
           }
           await checkpoint(target, { ...stored, eTag: null, baseline: null, localRevision: appliedRevision, deleted: true })
@@ -236,7 +253,6 @@ export const createDailySync = <File extends DailyRemoteFile>(
         if (force && stored.item) await driver.assertFolder(target.folder)
       }
       if (!local && !remote) return settled()
-      const sameRevision = remote && remote.ref === stored.item && remote.revision === stored.eTag
       if (sameRevision && !stored.pending && !dirty && stored.baseline && !(force && mode === 'pull')) return settled()
       const observedText = remote ? (sameRevision && stored.baseline && stored.uploadedHash === await hashSyncContent(stored.baseline)
         ? stored.baseline : await readRemote(remote, id)) : null
@@ -258,6 +274,11 @@ export const createDailySync = <File extends DailyRemoteFile>(
           remoteText = recovered
         }
       }
+      if (unfinishedChoice && local && remoteText && !recoveredUpload && !stored.pending?.applied &&
+          !(sameRevision && remoteText === stored.baseline)) {
+        const cloud = decodeNotebookDay(remoteText, id)
+        if (cloud.contentMd !== local.contentMd || cloud.humanTitle !== local.humanTitle) throw unresolvedChoice(id)
+      }
       const baseline = recoveredUpload ? stored.pending!.base : stored.baseline
       if (!force && !baseline && !observedMissing && local && remoteText) {
         const cloud = decodeNotebookDay(remoteText, id)
@@ -268,7 +289,9 @@ export const createDailySync = <File extends DailyRemoteFile>(
           throw new Error(`${label} ${id}: this folder contains different notes without a shared baseline. Choose the cloud version or keep this device's days in ${label} settings.`)
         }
       }
-      const localText = local ? await annotateLocalNotebook(encodeNotebookDay(local), baseline ?? emptyBase(id, local.humanTitle), await driver.accountName(), local.updatedAt) : null
+      // A chosen copy without a shared baseline keeps the authors of the lines
+      // it has in common with the cloud copy it replaces.
+      const localText = local ? await annotateLocalNotebook(encodeNotebookDay(local), baseline ?? (force ? remoteText : null) ?? emptyBase(id, local.humanTitle), await driver.accountName(), local.updatedAt) : null
       let merged = remoteText ?? localText!
       if (force) merged = mode === 'pull' ? remoteText! : localText ?? remoteText!
       else if (localText && remoteText) merged = await mergeOneDriveNotebooksWithAuthors(baseline ?? emptyBase(id), localText, remoteText)
@@ -294,7 +317,12 @@ export const createDailySync = <File extends DailyRemoteFile>(
           })
         } : undefined
         try { result = await write(merged, () => assertTarget(target), rememberUpload) }
-        catch (error) { if (driver.isConflict(error)) continue; throw error }
+        catch (error) {
+          if (!driver.isConflict(error)) throw error
+          // The choice covered the copy read above, not one saved since.
+          if (force) throw unresolvedChoice(id)
+          continue
+        }
         if (result.content !== undefined && result.content !== merged) {
           merged = result.content
           decodeNotebookDay(merged, id)
@@ -312,7 +340,7 @@ export const createDailySync = <File extends DailyRemoteFile>(
           // local revision and outbox event. Only a merge needs another save.
           if (localText === merged) return { uploaded, applied }
           if (!local || decodeNotebookDay(merged, id).contentMd !== local.contentMd || decodeNotebookDay(merged, id).humanTitle !== local.humanTitle) {
-            appliedRevision = await applyDay(target, id, merged, change.revision, { ...stored, item: result.ref, eTag: result.revision, baseline: merged, uploadedHash: hash, deleted: false, pending: null }, backup)
+            appliedRevision = await applyDay(target, id, merged, change.revision, { ...stored, item: result.ref, eTag: result.revision, baseline: merged, uploadedHash: hash, deleted: false, pending: null, keepDevice: undefined }, backup)
             applied = true
           }
           await checkpoint(target, { ...stored, item: result.ref, eTag: result.revision, baseline: merged, uploadedHash: hash,
@@ -327,7 +355,7 @@ export const createDailySync = <File extends DailyRemoteFile>(
       // not stop catch-up or overwrite its editor.
       await assertDayUnchanged(target, id, change.revision)
       if (!local || decodeNotebookDay(merged, id).contentMd !== local.contentMd || decodeNotebookDay(merged, id).humanTitle !== local.humanTitle) {
-        appliedRevision = await applyDay(target, id, merged, change.revision, { ...stored, item: remote ? remote.ref : stored.item, eTag: remote?.revision ?? stored.eTag, baseline: merged, uploadedHash: await hashSyncContent(merged), deleted: false, pending: null }, backup)
+        appliedRevision = await applyDay(target, id, merged, change.revision, { ...stored, item: remote ? remote.ref : stored.item, eTag: remote?.revision ?? stored.eTag, baseline: merged, uploadedHash: await hashSyncContent(merged), deleted: false, pending: null, keepDevice: undefined }, backup)
         applied = true
       }
       await checkpoint(target, { ...stored, item: remote ? remote.ref : stored.item, eTag: remote?.revision ?? stored.eTag,
@@ -349,6 +377,9 @@ export const createDailySync = <File extends DailyRemoteFile>(
     const dirty = await listDirtyDays(target)
     const ids = new Set([...dirty.map((day) => day.dayId), ...deferred])
     if (force) for (const day of await listAllDays()) if (day.contentMd || await getDailyState(target, day.dayId)) ids.add(day.dayId)
+    // Recorded before the first upload, so an interrupted pass cannot leave
+    // these days to be replaced by the cloud copies they were chosen over.
+    if (force && ids.size) await markKeepDevice(target, driver.assertTargetInDatabase, [...ids])
     let uploaded = false, applied = false
     const backup = createPassBackup()
     for (const id of ids) {
@@ -373,7 +404,7 @@ export const createDailySync = <File extends DailyRemoteFile>(
     let requests = 1 + Math.max(1, Math.ceil(files.size / 1000))
     if (driver.provider === 'onedrive') {
       const ids = [...files.keys()]
-      requests = 1 + new Set(ids.map(id => id.slice(0, 4))).size + new Set(ids.map(id => id.slice(0, 7))).size
+      requests = 2 + new Set(ids.map(id => id.slice(0, 4))).size + new Set(ids.map(id => id.slice(0, 7))).size
     }
     lastListing = { key: targetKey(target), threshold: Math.max(8, requests * 2) }
     return files
@@ -434,8 +465,8 @@ export const createDailySync = <File extends DailyRemoteFile>(
           deferred.add(local.dayId)
           continue
         }
-        const appliedRevision = await applyDay(target, local.dayId, null, revision, { ...freshState(local.dayId), deleted: true }, backup)
-        await checkpoint(target, { ...freshState(local.dayId), deleted: true, localRevision: appliedRevision })
+        const appliedRevision = await applyDay(target, local.dayId, null, revision, { ...freshDailyState(local.dayId), deleted: true }, backup)
+        await checkpoint(target, { ...freshDailyState(local.dayId), deleted: true, localRevision: appliedRevision })
         applied = true
       }
     }

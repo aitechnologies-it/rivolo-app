@@ -145,4 +145,16 @@ export const createHostedOneDriveNotes = (
   graph: OneDriveGraphOptions,
   author: string,
   onCommitted: (id: string, file: DailyRemoteFile) => Promise<void>,
-) => createNotes(createOneDriveDailyRemote(createOneDriveGraph(graph)), 'onedrive', folder, author, onCommitted)
+) => {
+  const remote = createOneDriveDailyRemote(createOneDriveGraph(graph))
+  return createNotes({
+    ...remote,
+    // Graph answers 404 for a missing day and for a missing notebook. Only the
+    // first is an empty day.
+    stat: async (targetFolder: string, dayId: string) => {
+      const file = await remote.stat(targetFolder, dayId)
+      if (!file) await remote.assertFolder(targetFolder)
+      return file
+    },
+  }, 'onedrive', folder, author, onCommitted)
+}

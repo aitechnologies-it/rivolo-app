@@ -24,7 +24,9 @@ import { createOneDriveDailySync } from './oneDriveDailySync'
 import { createDailyEvents } from './oneDriveEvents'
 import * as legacyOneDriveEvents from './oneDriveEvents'
 import { createOneDriveGraphClient } from './oneDriveGraph'
+import * as legacyOneDriveGraph from './oneDriveGraph'
 import { createOneDriveMigration } from './oneDriveMigration'
+import * as legacyOneDriveMigration from './oneDriveMigration'
 import { createOneDriveState } from './oneDriveState'
 import * as legacyOneDriveState from './oneDriveState'
 import { createSearchAuthors } from './searchAuthors'
@@ -49,7 +51,10 @@ const bindWorkspaceProviders = (workspaceId: string) => {
   const dropboxState = createDropboxState(settings)
   const googleDriveState = createGoogleDriveState(settings)
   const syncDirty = createSyncDirty({ ...oneDriveState, ...dropboxState, ...googleDriveState })
-  const oneDriveAuth = createOneDriveAuth(oneDriveState, workspaceId)
+  const oneDriveAuth = createOneDriveAuth(
+    { ...oneDriveState, getActiveProviderId: async () => (await syncState.getSyncState()).activeProvider },
+    workspaceId,
+  )
   const dropboxAuth = createDropboxAuth(dropboxState, workspaceId)
   const googleDriveAuth = createGoogleDriveAuth(googleDriveState, workspaceId)
   const graph = createOneDriveGraphClient({ ...oneDriveAuth, ...oneDriveState })
@@ -58,10 +63,8 @@ const bindWorkspaceProviders = (workspaceId: string) => {
     ...state, ...oneDriveAuth, ...dropboxAuth, ...googleDriveAuth, assertTarget: assertOneDriveTarget,
     assertCanSync: (provider) => assertWorkspaceSyncGate(workspaceId, provider),
   })
-  const oneDriveDailySync = createOneDriveDailySync({
-    ...oneDriveState, graph, assertTarget: assertOneDriveTarget, storage: dailySyncStorage,
-  })
   const oneDriveMigration = createOneDriveMigration({
+    workspaceId,
     ...oneDriveAuth, ...oneDriveState, ...settings, ...syncDirty, graph,
     exportMarkdownFromDb: importer.exportMarkdownFromDb,
     saveRollbackBackup: backups.saveRollbackBackup,
@@ -70,6 +73,10 @@ const bindWorkspaceProviders = (workspaceId: string) => {
     getPendingEditorDayIds: editor.getPendingEditorDayIds,
     persistDailyCheckpoint: state.persistDailyCheckpoint,
     assertFolderAvailable: (folder, ancestors) => assertWorkspaceSyncGate(workspaceId, 'onedrive', { ids: [folder], ancestors }),
+  })
+  const oneDriveDailySync = createOneDriveDailySync({
+    workspaceId, ...oneDriveState, graph, assertTarget: assertOneDriveTarget,
+    recheckOneDriveFolder: oneDriveMigration.recheckOneDriveFolder, storage: dailySyncStorage,
   })
   const oneDrive = createOneDrive({
     ...oneDriveAuth, ...oneDriveState, ...oneDriveMigration, ...oneDriveDailySync, ...oneDriveEvents,
@@ -117,6 +124,8 @@ const bindWorkspaceProviders = (workspaceId: string) => {
     oneDrive,
     oneDriveState,
     oneDriveAuth,
+    oneDriveGraph: graph,
+    oneDriveMigration,
     oneDriveEvents,
     dropbox,
     dropboxState,
@@ -141,6 +150,8 @@ const legacyProviders: WorkspaceProviders = {
   oneDrive: legacyOneDrive,
   oneDriveState: legacyOneDriveState,
   oneDriveAuth: legacyOneDriveAuth,
+  oneDriveGraph: legacyOneDriveGraph,
+  oneDriveMigration: legacyOneDriveMigration,
   oneDriveEvents: legacyOneDriveEvents,
   dropbox: legacyDropbox,
   dropboxState: legacyDropboxState,

@@ -16,8 +16,13 @@ export type OneDriveState = {
   accountEmail: string | null
   accountName: string | null
   folderId: string | null
-  // Folders containing folderId, nearest first, as far as this account can see.
+  // Legacy single-folder ancestry array kept for backward compatibility with
+  // persisted state written before folderAncestry.
   folderAncestors?: string[]
+  // What has been seen above each folder this workspace tried, nearest first, by
+  // lowercased folder ID. It says where a folder is, not that it may be used, so
+  // it outlives a refused folder, another link and a new sign-in.
+  folderAncestry?: Record<string, string[]>
   targetGeneration: number
   migrationStatus: 'pending' | 'running' | 'blocked' | 'complete' | null
   migrationMessage: string | null
@@ -41,6 +46,34 @@ const DEFAULT_STATE: OneDriveState = {
   migrationStatus: null,
   migrationMessage: null,
   migrationSource: null,
+}
+
+// What one check could see above a folder. Complete only when it reached the
+// drive root, so nothing further up is missing.
+export type FolderAncestry = { ancestors: string[]; complete: boolean }
+
+export const knownAncestors = (state: OneDriveState, folderId: string | null) => {
+  if (!folderId) return []
+  const key = folderId.toLowerCase()
+  if (state.folderAncestry && Object.hasOwn(state.folderAncestry, key)) {
+    return state.folderAncestry[key]!
+  }
+  if (state.folderId?.toLowerCase() === key && state.folderAncestors?.length) {
+    return state.folderAncestors
+  }
+  return []
+}
+
+const dedupeIds = (ids: string[]) => {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const id of ids) {
+    const key = id.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(id)
+  }
+  return result
 }
 
 export type OneDriveStateStorage = Pick<typeof import('./settingsRepository'), 'getJsonSetting' | 'updateJsonSetting'> &
@@ -104,6 +137,29 @@ export const createOneDriveState = ({ getJsonSetting, updateJsonSetting, flushDa
       }
       return { next, result: next }
     })
+  }
+
+  // Records where a folder sits now and returns everything known to contain it.
+  // A view that stops short of the drive root can add folders, but cannot show
+  // that the folder left one that was seen before.
+  const saveOneDriveAncestors = async (folderId: string, { ancestors, complete }: FolderAncestry) => {
+    const merge = (state: OneDriveState) => dedupeIds(complete ? ancestors : [...ancestors, ...knownAncestors(state, folderId)])
+    const state = await getOneDriveState()
+    const key = folderId.toLowerCase()
+    const nextList = merge(state)
+    const existing = state.folderAncestry?.[key]
+    if (existing && existing.map((id) => id.toLowerCase()).join('\n') === nextList.map((id) => id.toLowerCase()).join('\n')) {
+      return existing
+    }
+    const saved = await enqueueOneDriveStateWrite((current) => {
+      const merged = merge(current)
+      const next = {
+        ...current,
+        folderAncestry: { ...(current.folderAncestry ?? {}), [key]: merged },
+      }
+      return { next, result: next }
+    })
+    return knownAncestors(saved, folderId)
   }
 
   // Records the outcome of a sync pass. A pass that changes nothing but the
@@ -195,13 +251,13 @@ export const createOneDriveState = ({ getJsonSetting, updateJsonSetting, flushDa
   }
 
   return {
-    runOneDriveStateExclusive, getOneDriveState, updateOneDriveState, updateOneDriveSyncSummary,
+    runOneDriveStateExclusive, getOneDriveState, updateOneDriveState, saveOneDriveAncestors, updateOneDriveSyncSummary,
     updateOneDriveFilePath, markOneDriveLocalDirtyInDatabase, markOneDriveLocalDirty, finalizeOneDrivePushState,
   }
 }
 
 export const {
-  runOneDriveStateExclusive, getOneDriveState, updateOneDriveState, updateOneDriveSyncSummary,
+  runOneDriveStateExclusive, getOneDriveState, updateOneDriveState, saveOneDriveAncestors, updateOneDriveSyncSummary,
   updateOneDriveFilePath, markOneDriveLocalDirtyInDatabase, markOneDriveLocalDirty, finalizeOneDrivePushState,
 } = createOneDriveState({
   getJsonSetting: lazy(() => getJsonSetting),

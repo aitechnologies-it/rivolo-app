@@ -11,8 +11,8 @@ const remoteFile = (item: DriveItem): OneDriveFile => ({
 })
 
 export const createOneDriveDailyRemote = ({
-  inventoryDays, getItem, downloadItem, ensureDayParent, uploadDay,
-}: Pick<OneDriveGraph, 'inventoryDays' | 'getItem' | 'downloadItem' | 'ensureDayParent' | 'uploadDay'>) => ({
+  assertNotebookFolder, inventoryDays, getItem, downloadItem, ensureDayParent, uploadDay,
+}: Pick<OneDriveGraph, 'assertNotebookFolder' | 'inventoryDays' | 'getItem' | 'downloadItem' | 'ensureDayParent' | 'uploadDay'>) => ({
   inventory: async (folder: string) => new Map(
     [...await inventoryDays(folder)].map(([dayId, item]) => [dayId, remoteFile(item)]),
   ),
@@ -33,7 +33,9 @@ export const createOneDriveDailyRemote = ({
     const address = parent?.id
       ? `/drives/${encodeURIComponent(parent.driveId)}/items/${encodeURIComponent(parent.id)}`
       : await ensureDayParent(folder, dayId)
-    return async (content: string, beforeCommit: () => Promise<void>) => remoteFile(await uploadDay(address, dayId, current?.item ?? null, content, beforeCommit))
+    return async (content: string, beforeCommit: () => Promise<void>, beforeProbe = beforeCommit) =>
+      remoteFile(await uploadDay(address, dayId, current?.item ?? null, content, beforeCommit, beforeProbe))
   },
+  assertFolder: assertNotebookFolder,
   isConflict: (error: unknown) => error instanceof GraphConflict,
 })

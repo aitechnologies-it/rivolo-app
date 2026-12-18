@@ -18,7 +18,7 @@ vi.mock('../../lib/googleDriveAuth', () => ({
 }))
 vi.mock('../../lib/sync', () => ({ disconnectProvider: vi.fn() }))
 
-const setupActions = (localDirty: boolean, workspaceId?: string) => {
+const setupActions = (localDirty: boolean, workspaceId?: string, daily?: boolean) => {
   const setStatus = vi.fn()
   const loadProviderStates = vi.fn(async () => undefined)
   const loadSyncState = vi.fn(async () => undefined)
@@ -31,6 +31,7 @@ const setupActions = (localDirty: boolean, workspaceId?: string) => {
         activeProvider: provider,
         connected: true,
         localDirty,
+        daily,
         online: true,
         setStatus,
         loadProviderStates,
@@ -300,6 +301,32 @@ describe('useSyncProviderActions', () => {
     await act(() => clean.result.current.handlePush(true))
 
     expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('offers both copies when a hidden daily workspace uploads only some of its days or fails quietly', async () => {
+    const attention = '2026-10-01: different notes without a shared baseline.'
+    const hidden = setupActions(true, 'work', true)
+    syncActions.pushToSyncAndRefresh.mockResolvedValueOnce({ status: 'pushed', attention })
+    await act(() => hidden.result.current.handlePush())
+    expect(hidden.setStatus).toHaveBeenLastCalledWith(attention)
+    expect(hidden.result.current).toMatchObject({ pullRefused: true, pushBlocked: true })
+    expect(syncActions.recordSyncAttention).not.toHaveBeenCalled()
+
+    syncActions.pushToSyncAndRefresh.mockResolvedValueOnce({ status: 'pushed' })
+    await act(() => hidden.result.current.handlePush(true))
+    expect(hidden.result.current).toMatchObject({ pullRefused: false, pushBlocked: false })
+
+    // A quiet daily failure also surfaces both recovery buttons instead of hiding them.
+    syncActions.pushToSyncAndRefresh.mockRejectedValueOnce(new Error('2026-10-01: keep device or cloud'))
+    await act(() => hidden.result.current.handlePush())
+    expect(hidden.result.current).toMatchObject({ pullRefused: true, pushBlocked: true })
+    expect(syncActions.recordSyncAttention).not.toHaveBeenCalled()
+
+    // The shown workspace uses its own sync-attention banner for both choices.
+    const shown = setupActions(true, 'legacy', true)
+    syncActions.pushToSyncAndRefresh.mockResolvedValueOnce({ status: 'pushed', attention })
+    await act(() => shown.result.current.handlePush())
+    expect(shown.result.current).toMatchObject({ pullRefused: false, pushBlocked: false })
   })
 
   it('blocks manual pull when another tab owns the primary lease', async () => {

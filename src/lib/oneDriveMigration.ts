@@ -1,7 +1,7 @@
 import { equivalentPermissions, canEstablishMigration, missingMigrationGrants, type Permission } from '../../functions/_lib/oneDrivePermissions'
 import { isDedicatedNotebookFolder } from '../../functions/_lib/oneDriveNotebook'
 import { authorizedOneDriveFetch } from './oneDriveAuth'
-import { getOneDriveState, updateOneDriveState, runOneDriveStateExclusive, type OneDriveState } from './oneDriveState'
+import { getOneDriveState, saveOneDriveAncestors, updateOneDriveState, runOneDriveStateExclusive, type FolderAncestry, type OneDriveState } from './oneDriveState'
 import { getJsonSetting, setJsonSetting } from './settingsRepository'
 import { exportMarkdownFromDb, saveRollbackBackup } from './importExport'
 import { listAllDays } from './dayRepository'
@@ -48,11 +48,70 @@ const folderName = (source: DriveItem) => `Rivolo-${source.name.replace(/\.md$/i
 type Graph = Pick<typeof legacyGraph, 'downloadItem' | 'ensureDayParent' | 'ensureFolder' | 'getItem' | 'graphRequest' |
   'inventoryDays' | 'resolveTarget' | 'uploadDay' | 'deleteItem' | 'listChildren'>
 
+type GetItem = (address: string, missing?: boolean) => Promise<DriveItem | null>
+
+// Another workspace's bound OneDrive folder and, while it is signed in, that
+// workspace's own access to OneDrive.
+export type OneDrivePeer = {
+  folder: string
+  account: string | null
+  getItem: GetItem | null
+  saveAncestors: (ancestry: FolderAncestry) => Promise<unknown>
+}
+type ListPeers = (workspaceId: string) => Promise<OneDrivePeer[]>
+let listPeers: ListPeers = async () => []
+export const setOneDrivePeers = (fn: ListPeers) => { listPeers = fn }
+
+// While an overlap blocks a workspace, every attempt to sync looks for a way
+// out. Only those share a check this recent: at worst one stays blocked a little
+// longer. A commit always checks again.
+export const BLOCKED_RECHECK_MS = 10_000
+
+// Folders containing `item`, nearest first, up to the drive root or the first
+// one this account may not read. Only Microsoft's root marker makes the answer
+// complete: a missing parent may just be hidden. Any other failure throws.
+const folderAncestry = async (item: DriveItem, getItem: GetItem): Promise<FolderAncestry> => {
+  const ancestors: string[] = []
+  let current: DriveItem | null = item
+  for (let depth = 0; depth < 64 && current?.parentReference?.id && current.parentReference.driveId; depth++) {
+    const address = `/drives/${encodeURIComponent(current.parentReference.driveId)}/items/${encodeURIComponent(current.parentReference.id)}`
+    ancestors.push(address)
+    current = await readIfAllowed(getItem, address)
+  }
+  return { ancestors, complete: Boolean(current?.root) }
+}
+
+const readIfAllowed = async (getItem: GetItem, address: string) => {
+  try {
+    return await getItem(address, true)
+  } catch (error) {
+    if ((error as { status?: number }).status === 403) return null
+    throw error
+  }
+}
+
+// Null when this account cannot read the folder at all.
+const ancestrySeenBy = async (folder: string, getItem: GetItem) => {
+  const item = await readIfAllowed(getItem, folder)
+  return item ? folderAncestry(item, getItem) : null
+}
+
+// Folders share most of what contains them: read each one once per check.
+const readOnce = (getItem: GetItem): GetItem => {
+  const items = new Map<string, Promise<DriveItem | null>>()
+  return (address, missing) => {
+    if (!items.has(address)) items.set(address, getItem(address, missing))
+    return items.get(address)!
+  }
+}
+
 export type OneDriveMigrationDeps = {
+  workspaceId?: string
   graph: Graph
   authorizedOneDriveFetch: typeof authorizedOneDriveFetch
   getOneDriveState: typeof getOneDriveState
   updateOneDriveState: typeof updateOneDriveState
+  saveOneDriveAncestors: typeof saveOneDriveAncestors
   runOneDriveStateExclusive: typeof runOneDriveStateExclusive
   getJsonSetting: typeof getJsonSetting
   setJsonSetting: typeof setJsonSetting
@@ -70,35 +129,73 @@ export type OneDriveMigrationDeps = {
 
 export const createOneDriveMigration = (deps: OneDriveMigrationDeps) => {
   const {
-    authorizedOneDriveFetch, getOneDriveState, updateOneDriveState, runOneDriveStateExclusive, getJsonSetting, setJsonSetting,
+    workspaceId = LEGACY_WORKSPACE_ID,
+    authorizedOneDriveFetch, getOneDriveState, updateOneDriveState, saveOneDriveAncestors, runOneDriveStateExclusive, getJsonSetting, setJsonSetting,
     exportMarkdownFromDb, saveRollbackBackup, listAllDays, runAtomicDatabaseMutation, getPendingEditorDayIds,
     markSyncLocalDirty, persistDailyCheckpoint, assertFolderAvailable,
   } = deps
   const {
     downloadItem, ensureDayParent, ensureFolder, getItem, graphRequest, inventoryDays, resolveTarget, uploadDay, deleteItem, listChildren,
   } = deps.graph
-  // Folders containing `item`, nearest first, up to the drive root or the
-  // first one this account may not read. A sharing link can then be compared
-  // with the other workspace's folder by ancestry, not by path text. Any other
-  // failure throws, so a partial chain is never saved; sync retries later.
-  const folderAncestors = async (item: DriveItem) => {
-    const ancestors: string[] = []
-    let current: DriveItem | null = item
-    for (let depth = 0; depth < 32 && current?.parentReference?.id && current.parentReference.driveId; depth++) {
-      const address = `/drives/${encodeURIComponent(current.parentReference.driveId)}/items/${encodeURIComponent(current.parentReference.id)}`
-      ancestors.push(address)
-      try {
-        current = await getItem(address, true)
-      } catch (error) {
-        if ((error as { status?: number }).status === 403) break
-        throw error
-      }
-    }
-    return ancestors
-  }
+  let checked: { folder: string; at: number } | null = null
   // Only a build with two workspaces compares folders.
   const bindFolder = assertFolderAvailable ? runFolderBinding : <T>(operation: () => Promise<T>) => operation()
-  const ancestorsFor = (item: DriveItem) => assertFolderAvailable ? folderAncestors(item) : Promise.resolve([])
+
+  // Where `folder` and every other workspace's folder sit now. Must run inside
+  // `bindFolder`. Each account may see only part of the path above a shared
+  // folder; reading with every signed-in account finds nested folders. Stored
+  // before anyone decides on it so a rejected candidate keeps its ancestry.
+  const readAncestryLocked = async (folder: string, account: string | null, resolvedItem?: DriveItem) => {
+    const peers = await listPeers(workspaceId)
+    const at = Date.now()
+    const folders = [folder, ...peers.map((peer) => peer.folder)]
+    const readers: { account: string | null; getItem: GetItem; peer?: OneDrivePeer; resolved?: DriveItem }[] = [
+      { account, getItem, resolved: resolvedItem },
+    ]
+    for (const peer of peers) {
+      if (peer.getItem && !(peer.account && readers.some((reader) => reader.account === peer.account))) {
+        readers.push({ account: peer.account, getItem: peer.getItem, peer })
+      }
+    }
+    const views = await Promise.all(readers.map(async ({ getItem: readerGet, peer, resolved }) => {
+      const read = readOnce(readerGet)
+      try {
+        return await Promise.all(folders.map((address, index) =>
+          index === 0 && resolved ? folderAncestry(resolved, read) : ancestrySeenBy(address, read),
+        ))
+      } catch (error) {
+        // Another workspace's expired sign-in must not stop this one. Its own
+        // next sync checks both folders again.
+        if (!peer || (await listPeers(workspaceId)).some((other) => other.folder.toLowerCase() === peer.folder.toLowerCase() && other.getItem)) throw error
+        return folders.map(() => null)
+      }
+    }))
+    // Undefined when no account could read the folder: keep what is stored.
+    const seen = folders.map((_, index) => {
+      const known = views.map((view) => view[index]).filter((view) => view !== null)
+      return known.length ? {
+        ancestors: [...new Set(known.flatMap((view) => view.ancestors))],
+        complete: known.some((view) => view.complete),
+      } : undefined
+    })
+    const known = seen[0] ? await saveOneDriveAncestors(folder, seen[0]) : undefined
+    for (const [index, peer] of peers.entries()) {
+      const ancestry = seen[index + 1]
+      if (ancestry) await peer.saveAncestors(ancestry)
+    }
+    checked = { folder: folder.toLowerCase(), at }
+    return known
+  }
+
+  // A bound folder can be moved into, or around, another workspace's folder
+  // while its ID stays the same. Alone on this device it cannot overlap.
+  const recheckOneDriveFolder = async (maxAge = 0) => {
+    if (!assertFolderAvailable) return
+    const { folderId, accountId } = await getOneDriveState()
+    if (!folderId || (checked?.folder === folderId.toLowerCase() && Date.now() - checked.at < maxAge)) return
+    if (!(await listPeers(workspaceId)).length) return
+    await bindFolder(() => readAncestryLocked(folderId, accountId))
+  }
   const registryRequest = async (source: string, action: 'lookup' | 'claim' | 'complete' | 'renew', destination?: string, generation?: number, lease?: string) => {
     const response = await authorizedOneDriveFetch(REGISTRY, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XmlHttpRequest' },
       body: JSON.stringify({ source, action, destination, generation, lease }) })
@@ -233,11 +330,21 @@ export const createOneDriveMigration = (deps: OneDriveMigrationDeps) => {
       } else folder = await ensureFolder(`/drives/${encodeURIComponent(sourceItem.parentReference.driveId)}/items/${encodeURIComponent(sourceItem.parentReference.id)}`, folderName(sourceItem))
     }
     const destination = itemAddress(folder)
-    const destinationAncestors = await ancestorsFor(folder)
-    await assertFolderAvailable?.(destination, destinationAncestors)
+    let destinationAncestors: string[] = []
+    // Runs under the `bindFolder` lock already held by migrateOneDriveFile;
+    // never re-acquires `runFolderBinding`.
+    const assertDestinationIsolated = async (resolved?: DriveItem) => {
+      if (!assertFolderAvailable) return
+      const latest = await readAncestryLocked(destination, state.accountId, resolved)
+      if (!latest) throw new Error('OneDrive folder not found. Check the folder link or ask its owner for access.')
+      destinationAncestors = latest
+      await assertFolderAvailable(destination, latest)
+    }
+    await assertDestinationIsolated(folder)
     await assertContext(state)
     if (registration.status !== 'complete') {
       if (!await isDedicatedNotebookFolder(folder, (item) => listChildren(itemAddress(item)))) throw new Error('Choose a folder dedicated to Rivolo, empty or containing only year/month/day Markdown files.')
+      await assertDestinationIsolated()
       await verifyMigrationPermissions(state, sourceItem, destination)
       if (journal.lease && registration.generation === journal.generation && (registration.expires ?? 0) > Date.now()) {
         registration = await registryRequest(source, 'renew', destination, journal.generation!, journal.lease)
@@ -253,6 +360,7 @@ export const createOneDriveMigration = (deps: OneDriveMigrationDeps) => {
     const final = new Map<string, { content: string; item: DriveItem }>()
     const localRevision = state.localRevision
     const assertSnapshot = async () => {
+      await assertDestinationIsolated()
       await assertContext(state)
       if ((await getOneDriveState()).localRevision !== localRevision || getPendingEditorDayIds().size) {
         throw new Error('Notes changed during migration. The next sync will resume with your latest edits.')
@@ -297,7 +405,7 @@ export const createOneDriveMigration = (deps: OneDriveMigrationDeps) => {
       }
       if (!remote || !equalNotes(remote, next)) {
         const parent = await ensureDayParent(destination, id)
-        existing = await uploadDay(parent, id, existing, next, assertSnapshot)
+        existing = await uploadDay(parent, id, existing, next, assertSnapshot, () => assertContext(state))
         remote = next
       }
       const check = await getItem(childAtPath(destination, dayPath(id)))
@@ -336,7 +444,8 @@ export const createOneDriveMigration = (deps: OneDriveMigrationDeps) => {
       const setting = (key: string, value: unknown) => executeSql(db, 'INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [key, JSON.stringify(value)])
       setting(`onedrive.progress:${targetKey(target)}`, { inventoryComplete: true, loaded: final.size, total: final.size, lastReconciledAt: Date.now() })
       setting(key, { ...journal, complete: true })
-      setting('onedrive.state', { ...current, filePath: link ?? destination, folderId: destination, folderAncestors: destinationAncestors, targetGeneration: target.generation,
+      setting('onedrive.state', { ...current, filePath: link ?? destination, folderId: destination, folderAncestors: destinationAncestors,
+        folderAncestry: { ...(current.folderAncestry ?? {}), [destination.toLowerCase()]: destinationAncestors }, targetGeneration: target.generation,
         migrationStatus: 'complete', migrationMessage: null, migrationSource: source, lastRemoteRev: null, lastPushedHash: null,
         mergeBaseContent: null, lastSyncAt: Date.now(), localDirty: false })
     }))
@@ -362,16 +471,19 @@ export const createOneDriveMigration = (deps: OneDriveMigrationDeps) => {
       if (state.folderId && state.migrationStatus === 'complete') {
         // A folder saved before its containing folders were recorded is
         // checked once against the other workspace, then remembered.
-        if (state.folderAncestors === undefined && assertFolderAvailable) {
-          const item = await getItem(state.folderId, true)
-          if (item) {
-            const ancestors = await folderAncestors(item)
-            const folder = state.folderId
+        if (assertFolderAvailable) {
+          const folder = state.folderId
+          if (state.folderAncestors === undefined && !state.folderAncestry?.[folder.toLowerCase()]) {
             await bindFolder(async () => {
-              await assertFolderAvailable(folder, ancestors)
-              await assertContext(state)
-              await updateOneDriveState({ folderAncestors: ancestors })
+              const ancestors = await readAncestryLocked(folder, state.accountId)
+              if (ancestors) {
+                await assertFolderAvailable(folder, ancestors)
+                await assertContext(state)
+                await updateOneDriveState({ folderAncestors: ancestors })
+              }
             })
+          } else {
+            await recheckOneDriveFolder()
           }
         }
         return { provider: 'onedrive', folder: state.folderId, account: state.accountId, generation: state.targetGeneration }
@@ -399,8 +511,9 @@ export const createOneDriveMigration = (deps: OneDriveMigrationDeps) => {
           if (source?.file) return await migrateOneDriveFile(state, source, choice, item)
         }
         const folder = itemAddress(item)
-        const ancestors = await ancestorsFor(item)
         await bindFolder(async () => {
+          const ancestors = assertFolderAvailable ? await readAncestryLocked(folder, state.accountId, item) : []
+          if (!ancestors) throw new Error('OneDrive folder not found. Check the folder link or ask its owner for access.')
           await assertFolderAvailable?.(folder, ancestors)
           await assertContext(state)
           await updateOneDriveState({ folderId: folder, folderAncestors: ancestors, migrationStatus: 'complete', migrationMessage: null, lastRemoteRev: null })
@@ -415,10 +528,11 @@ export const createOneDriveMigration = (deps: OneDriveMigrationDeps) => {
     return preparing
   }
 
-  return { migrateOneDriveFile, prepareOneDriveNotebook }
+  return { migrateOneDriveFile, prepareOneDriveNotebook, recheckOneDriveFolder }
 }
 
-export const { migrateOneDriveFile, prepareOneDriveNotebook } = createOneDriveMigration({
+export const { migrateOneDriveFile, prepareOneDriveNotebook, recheckOneDriveFolder } = createOneDriveMigration({
+  workspaceId: LEGACY_WORKSPACE_ID,
   graph: {
     downloadItem: lazy(() => legacyGraph.downloadItem),
     ensureDayParent: lazy(() => legacyGraph.ensureDayParent),
@@ -434,6 +548,7 @@ export const { migrateOneDriveFile, prepareOneDriveNotebook } = createOneDriveMi
   authorizedOneDriveFetch: lazy(() => authorizedOneDriveFetch),
   getOneDriveState: lazy(() => getOneDriveState),
   updateOneDriveState: lazy(() => updateOneDriveState),
+  saveOneDriveAncestors: lazy(() => saveOneDriveAncestors),
   runOneDriveStateExclusive: lazy(() => runOneDriveStateExclusive),
   getJsonSetting: lazy(() => getJsonSetting),
   setJsonSetting: lazy(() => setJsonSetting),

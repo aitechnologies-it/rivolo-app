@@ -6,7 +6,7 @@ import { createOneDriveGraph } from './oneDriveGraphApi'
 import { lazy } from './lazy'
 
 export {
-  GRAPH, DEFAULT_ONEDRIVE_PATH, GraphConflict, GraphError, childAtPath, itemAddress,
+  GRAPH, DEFAULT_ONEDRIVE_PATH, GraphConflict, GraphError, UndeferredUpload, childAtPath, itemAddress,
   requireFolder, validItemAddress, validateOneDriveTarget, type DriveItem,
 } from './oneDriveGraphApi'
 
@@ -23,7 +23,7 @@ export const createOneDriveGraphClient = (session: OneDriveGraphSession) => crea
 
 export const {
   graphRequest, getItem, resolveTarget, downloadItem, ensureFolder, listChildren,
-  inventoryDays, ensureDayParent, uploadDay, deleteItem,
+  assertNotebookFolder, inventoryDays, ensureDayParent, uploadDay, deleteItem,
 } = createOneDriveGraphClient({
   authorizedOneDriveFetch: lazy(() => authorizedOneDriveFetch),
   getOneDriveState: lazy(() => getOneDriveState),
