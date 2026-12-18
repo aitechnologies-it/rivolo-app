@@ -103,7 +103,52 @@ type SetupTargetRow = {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const BROWSER_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/
 const SETUP_TTL_MS = 10 * 60 * 1000
+const STAGED_ONEDRIVE_TOKEN_PREFIX = 'rivolo-onedrive-verified:v1:'
 const encoder = new TextEncoder()
+
+// Account-independent, case-insensitive OneDrive notebook key used solely for
+// DUPLICATE_TARGET checks. D1 target_key and profile ownership keep the raw
+// providerProfileTargetKey and providerAccountId (see migration 0008).
+const duplicateNotebookKey = (
+  input: ReturnType<typeof validateProviderProfileInput>,
+) =>
+  input.provider === 'onedrive'
+    ? `onedrive\0${input.target.folder.toLowerCase()}`
+    : `${input.provider}\0${input.providerAccountId}\0${providerProfileTargetKey(input)}`
+
+const encodeStagedRefreshToken = (
+  input: ReturnType<typeof validateProviderProfileInput>,
+) =>
+  input.provider === 'onedrive'
+    ? `${STAGED_ONEDRIVE_TOKEN_PREFIX}${JSON.stringify({
+        accountId: input.providerAccountId,
+        refreshToken: input.refreshToken,
+      })}`
+    : input.refreshToken
+
+const decodeStagedRefreshToken = (
+  row: SetupTargetRow,
+  decrypted: string,
+): string | null => {
+  if (row.provider !== 'onedrive') return decrypted
+  if (!decrypted.startsWith(STAGED_ONEDRIVE_TOKEN_PREFIX)) return null
+  try {
+    const parsed = JSON.parse(
+      decrypted.slice(STAGED_ONEDRIVE_TOKEN_PREFIX.length),
+    ) as { accountId?: unknown; refreshToken?: unknown }
+    if (
+      typeof parsed.accountId !== 'string' ||
+      parsed.accountId !== row.provider_account_id ||
+      typeof parsed.refreshToken !== 'string' ||
+      !parsed.refreshToken
+    ) {
+      return null
+    }
+    return parsed.refreshToken
+  } catch {
+    return null
+  }
+}
 
 export class McpSetupError extends Error {
   constructor(
@@ -513,6 +558,7 @@ export class McpSetupTransactionRepository {
     browserToken: string
     role: McpWorkspaceRole
     input: ProviderProfileInput
+    accountVerified?: boolean
   }): Promise<StagedSetupTargetMetadata> {
     if (!UUID.test(params.transactionId) || !BROWSER_TOKEN_PATTERN.test(params.browserToken)) {
       throw new McpSetupError(401, 'SETUP_EXPIRED', 'Agent access setup expired. Start again.')
@@ -521,6 +567,13 @@ export class McpSetupTransactionRepository {
       throw new McpSetupError(400, 'INVALID_REQUEST', 'Invalid workspace role.')
     }
     const validated = validateProviderProfileInput(params.input)
+    if (validated.provider === 'onedrive' && !params.accountVerified) {
+      throw new McpSetupError(
+        400,
+        'INVALID_REQUEST',
+        'OneDrive account verification is required before staging Agent access.',
+      )
+    }
     const tx = await this.loadAuthorizedTransaction(params.transactionId, params.browserToken)
     if (tx.consumed_at) {
       throw new McpSetupError(409, 'SETUP_CONSUMED', 'Agent access setup already finished. Start again.')
@@ -533,7 +586,10 @@ export class McpSetupTransactionRepository {
       throw new McpSetupError(400, 'INVALID_REQUEST', 'Notebook was not selected for this setup.')
     }
 
-    const encryptedRefreshToken = await encryptToken(validated.refreshToken, this.encryptionSecret)
+    const encryptedRefreshToken = await encryptToken(
+      encodeStagedRefreshToken(validated),
+      this.encryptionSecret,
+    )
     const dropboxPath = validated.provider === 'dropbox' ? validated.target.path : null
     const googleFileId = validated.provider === 'google-drive' ? validated.target.fileId : null
     const googleFolderId = validated.provider === 'google-drive' ? validated.target.folderId : null
@@ -682,6 +738,7 @@ export class McpSetupTransactionRepository {
         input: ReturnType<typeof validateProviderProfileInput>
         targetKey: string
         canonicalId: string
+        duplicateTargetKey: string
         encryptedRefreshToken: string
         candidateProfileId: string
         stagedVerifiedAt: string
@@ -689,8 +746,11 @@ export class McpSetupTransactionRepository {
       }> = []
       for (const row of targets) {
         if (!requestedRoles.includes(row.workspace_role)) continue
-        const refreshToken = row.encrypted_refresh_token
+        const decryptedStagedToken = row.encrypted_refresh_token
           ? await decryptToken(row.encrypted_refresh_token, this.encryptionSecret)
+          : null
+        const refreshToken = decryptedStagedToken
+          ? decodeStagedRefreshToken(row, decryptedStagedToken)
           : null
         if (!refreshToken) {
           const latest = await this.loadAuthorizedTransaction(
@@ -721,6 +781,7 @@ export class McpSetupTransactionRepository {
           input,
           targetKey,
           canonicalId: `${input.provider}\0${input.providerAccountId}\0${targetKey}`,
+          duplicateTargetKey: duplicateNotebookKey(input),
           encryptedRefreshToken: await encryptToken(input.refreshToken, this.encryptionSecret),
           candidateProfileId: this.createId(),
           stagedVerifiedAt: row.verified_at,
@@ -728,7 +789,10 @@ export class McpSetupTransactionRepository {
         })
       }
 
-      if (prepared.length === 2 && prepared[0].canonicalId === prepared[1].canonicalId) {
+      if (
+        prepared.length === 2 &&
+        prepared[0].duplicateTargetKey === prepared[1].duplicateTargetKey
+      ) {
         throw new McpSetupError(
           409,
           'DUPLICATE_TARGET',

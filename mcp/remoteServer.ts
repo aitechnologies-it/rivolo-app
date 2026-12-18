@@ -429,23 +429,31 @@ const createNotesRuntime = (
   auth: ProfileCredential,
   env: RemoteMcpEnv,
   dependencies: RemoteMcpDependencies,
+  assertWriteAccess: (profileId: string, role?: McpWorkspaceRole) => Promise<void>,
   ctx?: Pick<ExecutionContext, 'waitUntil'>,
+  role?: McpWorkspaceRole,
 ): NotesRuntime => {
   const providerFetch = dependencies.fetch
 
   if (auth.profile.provider === 'onedrive') {
     const { target: { folder }, providerAccountId, providerName } = auth.profile
     const token = createOneDriveAccessToken(auth, env, dependencies)
-    const notes = createHostedOneDriveNotes(folder, {
-      authorizedFetch: async (url, init) =>
-        fetchWithAccessToken(providerFetch, await token(), url, { ...init, redirect: 'manual' }),
-      accountKey: async () => providerAccountId,
-      fetch: providerFetch,
-    }, providerName ? `Agent · ${providerName}` : 'Agent', async (dayId, file) => {
-      const notification = publishOneDriveDay(env.ONEDRIVE_EVENTS, folder, dayId, file)
-      if (ctx) ctx.waitUntil(notification)
-      else await notification
-    })
+    const notes = createHostedOneDriveNotes(
+      folder,
+      {
+        authorizedFetch: async (url, init) =>
+          fetchWithAccessToken(providerFetch, await token(), url, { ...init, redirect: 'manual' }),
+        accountKey: async () => providerAccountId,
+        fetch: providerFetch,
+      },
+      providerName ? `Agent · ${providerName}` : 'Agent',
+      async (dayId, file) => {
+        const notification = publishOneDriveDay(env.ONEDRIVE_EVENTS, folder, dayId, file)
+        if (ctx) ctx.waitUntil(notification)
+        else await notification
+      },
+      () => assertWriteAccess(auth.profile.profileId, role),
+    )
     return { loadNotes: notes.loadNotes, addToDay: async (input) => compactProviderResult(await notes.add(input)) }
   }
 
@@ -556,6 +564,36 @@ export const handleRemoteMcpRequest = async (
 
   const principal = toPrincipal(auth)
 
+  // Re-verify the full authorization chain right before committing to OneDrive:
+  // the token, its connection, the workspace membership, the profile, or write
+  // scope can each have been revoked since the request arrived.
+  const assertWriteAccess = async (profileId: string, role?: McpWorkspaceRole) => {
+    let current: RemoteMcpPrincipal | null
+    try {
+      const signedIn = await dependencies.authenticate(request, env)
+      current = signedIn && toPrincipal(signedIn)
+    } catch (error) {
+      throw new Error(
+        'Agent access could not be confirmed, so nothing was written. Retry the write.',
+        { cause: error },
+      )
+    }
+    const allowed =
+      current !== null &&
+      hasScope(current, 'notes:write') &&
+      (principal.mode === 'connection'
+        ? current.mode === 'connection' &&
+          current.connectionId === principal.connectionId &&
+          current.members.some(
+            (member) =>
+              (!role || member.role === role) && member.profile.profileId === profileId,
+          )
+        : current.mode === 'profile' && current.profile.profileId === profileId)
+    if (!allowed) {
+      throw new Error('Agent access to this notebook was turned off, so nothing was written.')
+    }
+  }
+
   const canRead = hasScope(principal, 'notes:read')
   const canWrite = hasScope(principal, 'notes:write')
   if (!canRead && !canWrite) {
@@ -592,7 +630,7 @@ export const handleRemoteMcpRequest = async (
     )
 
     if (principal.mode === 'profile') {
-      const runtime = createNotesRuntime(principal, env, dependencies, ctx)
+      const runtime = createNotesRuntime(principal, env, dependencies, assertWriteAccess, ctx)
       if (canRead) registerReadTools(server, runtime.loadNotes as LoadNotes)
       if (canWrite) {
         registerWriteTools(
@@ -614,7 +652,7 @@ export const handleRemoteMcpRequest = async (
         if (!member) {
           throw new Error(`Workspace "${role}" is not enabled on this connection.`)
         }
-        const created = createNotesRuntime(member, env, dependencies, ctx)
+        const created = createNotesRuntime(member, env, dependencies, assertWriteAccess, ctx, role)
         runtimeCache.set(role, created)
         return created
       }

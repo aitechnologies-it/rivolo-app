@@ -47,6 +47,8 @@ type GoogleDriveEnableBody = SetupStageFields & {
 
 type OneDriveEnableBody = SetupStageFields & {
   timeZone: string
+  // The Microsoft account the workspace syncs with.
+  accountId: string
   target: {
     folder: string
   }
@@ -175,15 +177,26 @@ export const parseOneDriveEnableBody = (body: unknown): OneDriveEnableBody => {
     timeZone?: unknown
     setupTransactionId?: unknown
     workspaceRole?: unknown
+    accountId?: unknown
     target?: { folder?: unknown }
   } | null
   const folder = requiredText(input?.target?.folder, 'target.folder', 1023)
   if (!/^\/drives\/[A-Za-z0-9!_%.-]+\/items\/[A-Za-z0-9!_%.-]+$/.test(folder)) {
     throw new ProviderProfileValidationError('target.folder must be a OneDrive item address.')
   }
+  if (
+    input?.accountId === undefined ||
+    input?.accountId === null ||
+    (typeof input.accountId === 'string' && !input.accountId.trim())
+  ) {
+    throw new ProviderProfileValidationError(
+      'OneDrive account verification is required. Reload or update Rivolo and try again.',
+    )
+  }
   return {
     ...parseSetupFields(input),
     timeZone: validateTimeZone(input?.timeZone),
+    accountId: requiredText(input.accountId, 'accountId', 512),
     target: { folder },
   }
 }

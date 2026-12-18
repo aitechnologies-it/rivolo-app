@@ -4,7 +4,12 @@ import { McpConnectionRepository } from '../../functions/_lib/mcpConnections'
 import { McpPersonalTokenRepository } from '../../functions/_lib/mcpPersonalTokens'
 import { roomName } from '../../functions/_lib/oneDriveNotebook'
 import { ProviderProfileRepository } from '../../functions/_lib/providerProfiles'
-import { handleRemoteMcpRequest, type RemoteMcpEnv } from '../../mcp/remoteServer'
+import {
+  authenticateRemoteMcpBearer,
+  handleRemoteMcpRequest,
+  type RemoteMcpDependencies,
+  type RemoteMcpEnv,
+} from '../../mcp/remoteServer'
 import { encodeNotebookDay } from '../lib/notebookDays'
 import { closeTestDatabases, SqliteD1 } from './helpers/d1'
 import { createGraphFixture } from './oneDriveGraphFixture'
@@ -45,6 +50,7 @@ const mcpCall = async (
   method: string,
   params: Record<string, unknown> | undefined,
   providerFetch: typeof fetch,
+  overrides: Partial<RemoteMcpDependencies> = {},
 ) => {
   const response = await handleRemoteMcpRequest(
     new Request(RESOURCE, {
@@ -72,6 +78,7 @@ const mcpCall = async (
         expires_in: 3600,
         refresh_token: 'ms-refresh-next',
       }),
+      ...overrides,
     },
   )
   const body = (await response.json()) as {
@@ -840,6 +847,381 @@ describe('Remote MCP two-workspace routing', () => {
       expect(pagesRoomIds).toEqual(mcpRoomIds)
     } finally {
       vi.unstubAllGlobals()
+    }
+  })
+
+  it('re-verifies token, connection, membership, profile, and write scope right before committing to OneDrive', async () => {
+    const cases: Array<{
+      name: string
+      revoke: (ctx: {
+        tokens: McpPersonalTokenRepository
+        connections: McpConnectionRepository
+        profiles: ProviderProfileRepository
+        tokenId: string
+        connectionId: string
+        profileId: string
+      }) => Promise<void>
+      authenticateOverride?: (
+        real: RemoteMcpDependencies['authenticate'],
+      ) => RemoteMcpDependencies['authenticate']
+      expectedMessage: RegExp
+    }> = [
+      {
+        name: 'revoked personal token',
+        revoke: async ({ tokens, connectionId, tokenId }) => {
+          await tokens.revokeForConnection(connectionId, tokenId)
+        },
+        expectedMessage: /turned off, so nothing was written/i,
+      },
+      {
+        name: 'revoked workspace membership',
+        revoke: async ({ connections, connectionId }) => {
+          await connections.revokeMember(connectionId, 'team')
+        },
+        expectedMessage: /turned off, so nothing was written/i,
+      },
+      {
+        name: 'revoked profile',
+        revoke: async ({ profiles, profileId }) => {
+          await profiles.revoke(profileId)
+        },
+        expectedMessage: /turned off, so nothing was written/i,
+      },
+      {
+        name: 'revoked connection',
+        revoke: async ({ connections, connectionId }) => {
+          await connections.revokeConnection(connectionId)
+        },
+        expectedMessage: /turned off, so nothing was written/i,
+      },
+      {
+        name: 'lost notes:write scope',
+        revoke: async () => {},
+        authenticateOverride: (real) => {
+          let calls = 0
+          return async (request, env) => {
+            calls += 1
+            const auth = await real(request, env)
+            if (calls > 1 && auth && 'token' in auth && auth.token) {
+              return { ...auth, token: { ...auth.token, scopes: ['notes:read'] } }
+            }
+            return auth
+          }
+        },
+        expectedMessage: /turned off, so nothing was written/i,
+      },
+      {
+        name: 'transient auth store error',
+        revoke: async () => {},
+        authenticateOverride: (real) => {
+          let calls = 0
+          return async (request, env) => {
+            calls += 1
+            if (calls > 1) throw new Error('D1 read failed')
+            return real(request, env)
+          }
+        },
+        expectedMessage: /could not be confirmed, so nothing was written/i,
+      },
+    ]
+
+    for (const [index, scenario] of cases.entries()) {
+      const db = new SqliteD1()
+      const published: Array<{ room: string; body: unknown }> = []
+      const env = createEnv(db, published)
+      const profiles = new ProviderProfileRepository(env.MCP_DB, ENCRYPTION_SECRET)
+      const connections = new McpConnectionRepository(env.MCP_DB, ENCRYPTION_SECRET)
+      const tokens = new McpPersonalTokenRepository(env.MCP_DB)
+      const teamGraph = createNamespacedGraph('team-guard', 'team-root')
+      teamGraph.graph.addDay(
+        '2026-10-12',
+        encodeNotebookDay({ dayId: '2026-10-12', humanTitle: 'Oct 12, 2026', contentMd: 'Original' }),
+      )
+
+      const teamProfile = await profiles.createOrUpdate({
+        provider: 'onedrive',
+        providerAccountId: 'ms-guard',
+        providerEmail: 'guard@aitechnologies.it',
+        providerName: 'Guard',
+        target: { folder: teamGraph.folder, folderName: 'Team Guard' },
+        timeZone: 'UTC',
+        refreshToken: 'ms-guard-ref',
+      })
+      const conn = await connections.createConnection([
+        { role: 'team', profileId: teamProfile.profileId },
+      ])
+      const createdToken = await tokens.createForConnection(conn.connectionId, `PAT ${scenario.name}`)
+
+      teamGraph.graph.afterBytes(async () => {
+        await scenario.revoke({
+          tokens,
+          connections,
+          profiles,
+          tokenId: createdToken.tokenId,
+          connectionId: conn.connectionId,
+          profileId: teamProfile.profileId,
+        })
+      })
+
+      const result = await mcpCall(
+        env,
+        createdToken.token,
+        'tools/call',
+        {
+          name: 'add_to_day',
+          arguments: {
+            workspace: 'team',
+            day_id: '2026-10-12',
+            content_md: `Blocked (${scenario.name})`,
+            operation_id: `op-guard-${index}`,
+          },
+        },
+        teamGraph.handle,
+        scenario.authenticateOverride
+          ? { authenticate: scenario.authenticateOverride(authenticateRemoteMcpBearer) }
+          : {},
+      )
+
+      expect(result.body.result?.isError, scenario.name).toBe(true)
+      expect(result.body.result?.content?.[0]?.text, scenario.name).toMatch(scenario.expectedMessage)
+      // Zero Graph commits landed and no live notification was published.
+      expect(teamGraph.graph.texts.get('file-2026-10-12'), scenario.name).not.toContain('Blocked')
+      expect(published, scenario.name).toHaveLength(0)
+      // Pre-commit refusal releases the operation reservation instead of leaving it ambiguous.
+      expect(
+        db.get('SELECT COUNT(*) AS count FROM mcp_write_operations')?.count,
+        scenario.name,
+      ).toBe(0)
+    }
+  })
+
+  it('classifies OneDrive confirmed refusals, post-send 408/5xx/network/early-commit ambiguity, retryable 409 conflicts, and commit-time 404 vanished days', async () => {
+    const setupOneDriveServer = async (dayContent?: string) => {
+      const db = new SqliteD1()
+      const env = createEnv(db)
+      const profiles = new ProviderProfileRepository(env.MCP_DB, ENCRYPTION_SECRET)
+      const connections = new McpConnectionRepository(env.MCP_DB, ENCRYPTION_SECRET)
+      const tokens = new McpPersonalTokenRepository(env.MCP_DB)
+      const graph = createNamespacedGraph('class-drive', 'class-root')
+      if (dayContent !== undefined) {
+        graph.graph.addDay(
+          '2026-10-15',
+          encodeNotebookDay({ dayId: '2026-10-15', humanTitle: 'Oct 15, 2026', contentMd: dayContent }),
+        )
+      }
+      const profile = await profiles.createOrUpdate({
+        provider: 'onedrive',
+        providerAccountId: 'ms-class',
+        providerEmail: 'class@aitechnologies.it',
+        providerName: 'Class',
+        target: { folder: graph.folder, folderName: 'Class Folder' },
+        timeZone: 'UTC',
+        refreshToken: 'ms-class-ref',
+      })
+      const conn = await connections.createConnection([
+        { role: 'personal', profileId: profile.profileId },
+      ])
+      const { token } = await tokens.createForConnection(conn.connectionId, 'Classification PAT')
+      return { db, env, graph, token }
+    }
+
+    const isCommitPut = (url: string, init?: RequestInit) =>
+      init?.method === 'PUT' &&
+      url.startsWith('https://graph.microsoft.com/v1.0/drives/class-drive/items/') &&
+      !url.includes('/content') &&
+      typeof init.body === 'string' &&
+      init.body.includes('@microsoft.graph.sourceUrl') &&
+      init.body.includes('"2026-10-15.md"')
+
+    // 1. Pre-commit failure (upload session creation returns 500) releases the operation so replay succeeds.
+    {
+      const { db, env, graph, token } = await setupOneDriveServer('Start')
+      let failSession = true
+      const router: typeof fetch = async (input, init) => {
+        const url = String(input)
+        if (failSession && url.includes('/createUploadSession') && !url.includes('.rivolo-condition-')) {
+          failSession = false
+          return new Response('session unavailable', { status: 500 })
+        }
+        return graph.handle(input, init)
+      }
+      const failed = await mcpCall(
+        env, token, 'tools/call',
+        { name: 'add_to_day', arguments: { workspace: 'personal', day_id: '2026-10-15', content_md: 'Retry me', operation_id: 'op-precommit-500' } },
+        router,
+      )
+      expect(failed.body.result?.isError).toBe(true)
+      expect(db.get('SELECT COUNT(*) AS count FROM mcp_write_operations')?.count).toBe(0)
+
+      const replayed = await mcpCall(
+        env, token, 'tools/call',
+        { name: 'add_to_day', arguments: { workspace: 'personal', day_id: '2026-10-15', content_md: 'Retry me', operation_id: 'op-precommit-500' } },
+        router,
+      )
+      expect(replayed.body.result?.isError).toBeUndefined()
+      expect(graph.graph.texts.get('file-2026-10-15')).toContain('Retry me')
+    }
+
+    // 2. Post-send Graph 403 refusal releases the operation so replay succeeds once access returns.
+    {
+      const { db, env, graph, token } = await setupOneDriveServer('Start')
+      let refuseCommit = true
+      const router: typeof fetch = async (input, init) => {
+        const url = String(input)
+        if (refuseCommit && isCommitPut(url, init)) {
+          refuseCommit = false
+          return new Response('forbidden', { status: 403 })
+        }
+        return graph.handle(input, init)
+      }
+      const refused = await mcpCall(
+        env, token, 'tools/call',
+        { name: 'add_to_day', arguments: { workspace: 'personal', day_id: '2026-10-15', content_md: 'After 403', operation_id: 'op-postsend-403' } },
+        router,
+      )
+      expect(refused.body.result?.isError).toBe(true)
+      expect(db.get('SELECT COUNT(*) AS count FROM mcp_write_operations')?.count).toBe(0)
+
+      const replayed = await mcpCall(
+        env, token, 'tools/call',
+        { name: 'add_to_day', arguments: { workspace: 'personal', day_id: '2026-10-15', content_md: 'After 403', operation_id: 'op-postsend-403' } },
+        router,
+      )
+      expect(replayed.body.result?.isError).toBeUndefined()
+      expect(graph.graph.texts.get('file-2026-10-15')).toContain('After 403')
+    }
+
+    // 3. Post-send HTTP 408, HTTP 500, and network failure keep the operation reserved as ambiguous.
+    for (const fault of [
+      { label: '408', trigger: async () => new Response('timeout', { status: 408 }) },
+      { label: '500', trigger: async () => new Response('server error', { status: 500 }) },
+      { label: 'network', trigger: async () => { throw new TypeError('connection reset') } },
+    ]) {
+      const { db, env, graph, token } = await setupOneDriveServer('Start')
+      let commitAttempts = 0
+      const router: typeof fetch = async (input, init) => {
+        const url = String(input)
+        if (isCommitPut(url, init)) {
+          commitAttempts += 1
+          return fault.trigger()
+        }
+        return graph.handle(input, init)
+      }
+      const opId = `op-ambiguous-${fault.label}`
+      const first = await mcpCall(
+        env, token, 'tools/call',
+        { name: 'add_to_day', arguments: { workspace: 'personal', day_id: '2026-10-15', content_md: `Ambiguous ${fault.label}`, operation_id: opId } },
+        router,
+      )
+      expect(first.body.result?.isError, fault.label).toBe(true)
+      expect(first.body.result?.content?.[0]?.text, fault.label).toContain('outcome is unknown')
+      expect(db.get('SELECT COUNT(*) AS count FROM mcp_write_operations')?.count, fault.label).toBe(1)
+
+      // Replaying the same operation_id does NOT send a second Graph commit.
+      const replay = await mcpCall(
+        env, token, 'tools/call',
+        { name: 'add_to_day', arguments: { workspace: 'personal', day_id: '2026-10-15', content_md: `Ambiguous ${fault.label}`, operation_id: opId } },
+        router,
+      )
+      expect(replay.body.result?.isError, fault.label).toBe(true)
+      expect(replay.body.result?.content?.[0]?.text, fault.label).toMatch(/still pending|outcome is ambiguous/i)
+      expect(commitAttempts, fault.label).toBe(1)
+    }
+
+    // 4. Early-committed UndeferredUpload (chunk PUT returns 201 Created) stays ambiguous.
+    {
+      const { db, env, graph, token } = await setupOneDriveServer('Start')
+      // Warm up the disposable probe first by letting probe sessions succeed and only returning 201 on the real day chunk PUT.
+      let probeSessionsSeen = 0
+      let noteUploadUrl: string | null = null
+      const router: typeof fetch = async (input, init) => {
+        const url = String(input)
+        if (url.includes('/createUploadSession')) {
+          const isProbe = typeof init?.body === 'string' && init.body.includes('.rivolo-condition-')
+          const res = await graph.handle(input, init)
+          if (isProbe) {
+            probeSessionsSeen += 1
+            return res
+          }
+          const payload = (await res.json()) as { uploadUrl: string }
+          noteUploadUrl = payload.uploadUrl
+          return Response.json(payload)
+        }
+        if (init?.method === 'PUT' && noteUploadUrl && url === noteUploadUrl) {
+          return Response.json({ id: 'file-2026-10-15', name: '2026-10-15.md', eTag: 'v-early', file: {} }, { status: 201 })
+        }
+        return graph.handle(input, init)
+      }
+      const early = await mcpCall(
+        env, token, 'tools/call',
+        { name: 'add_to_day', arguments: { workspace: 'personal', day_id: '2026-10-15', content_md: 'Early commit', operation_id: 'op-early-201' } },
+        router,
+      )
+      expect(probeSessionsSeen).toBeGreaterThanOrEqual(2)
+      expect(early.body.result?.isError).toBe(true)
+      expect(early.body.result?.content?.[0]?.text).toContain('outcome is unknown')
+      expect(db.get('SELECT COUNT(*) AS count FROM mcp_write_operations')?.count).toBe(1)
+    }
+
+    // 5. Retryable GraphConflict (409) retries and succeeds; exhausting 3 conflicts releases the operation.
+    {
+      const { db, env, graph, token } = await setupOneDriveServer('Start')
+      let conflictsLeft = 1
+      const router: typeof fetch = async (input, init) => {
+        const url = String(input)
+        if (conflictsLeft > 0 && isCommitPut(url, init)) {
+          conflictsLeft -= 1
+          return new Response('conflict', { status: 409 })
+        }
+        return graph.handle(input, init)
+      }
+      const retried = await mcpCall(
+        env, token, 'tools/call',
+        { name: 'add_to_day', arguments: { workspace: 'personal', day_id: '2026-10-15', content_md: 'Retried 409', operation_id: 'op-409-retry' } },
+        router,
+      )
+      expect(retried.body.result?.isError).toBeUndefined()
+      expect(parseToolJson(retried.body.result)).toMatchObject({ conflictRetries: 1 })
+
+      // Always-409 exhausts retries cleanly and releases the operation reservation.
+      const always409: typeof fetch = async (input, init) =>
+        isCommitPut(String(input), init) ? new Response('conflict', { status: 409 }) : graph.handle(input, init)
+      const exhausted = await mcpCall(
+        env, token, 'tools/call',
+        { name: 'add_to_day', arguments: { workspace: 'personal', day_id: '2026-10-15', content_md: 'Exhausted', operation_id: 'op-409-exhaust' } },
+        always409,
+      )
+      expect(exhausted.body.result?.isError).toBe(true)
+      expect(exhausted.body.result?.content?.[0]?.text).toContain('changed repeatedly')
+      expect(
+        db.get(`SELECT COUNT(*) AS count FROM mcp_write_operations WHERE operation_id = 'op-409-exhaust'`)?.count,
+      ).toBe(0)
+    }
+
+    // 6. Commit-time 404 on an existing file converts to GraphConflict(404) -> re-stat null -> onVanished
+    // and keeps the operation reserved without recreating the deleted day.
+    {
+      const { db, env, graph, token } = await setupOneDriveServer('Existing day')
+      let commit404 = true
+      const router: typeof fetch = async (input, init) => {
+        const url = String(input)
+        if (commit404 && isCommitPut(url, init)) {
+          commit404 = false
+          graph.graph.items.delete('/drives/drive/items/file-2026-10-15')
+          graph.graph.texts.delete('file-2026-10-15')
+          return new Response('not found', { status: 404 })
+        }
+        return graph.handle(input, init)
+      }
+      const vanished = await mcpCall(
+        env, token, 'tools/call',
+        { name: 'add_to_day', arguments: { workspace: 'personal', day_id: '2026-10-15', content_md: 'Do not recreate', operation_id: 'op-404-vanished' } },
+        router,
+      )
+      expect(vanished.body.result?.isError).toBe(true)
+      expect(vanished.body.result?.content?.[0]?.text).toContain('outcome is unknown')
+      expect(graph.graph.texts.get('file-2026-10-15')).toBeUndefined()
+      expect(db.get('SELECT COUNT(*) AS count FROM mcp_write_operations')?.count).toBe(1)
     }
   })
 })
