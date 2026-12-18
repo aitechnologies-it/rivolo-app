@@ -85,18 +85,18 @@ export default function WorkspaceAgentAccessSection({
 }: WorkspaceAgentAccessSectionProps) {
   const headingId = useId()
   const [copyStatus, setCopyStatus] = useState<string | null>(null)
-  // Explicit opt-in: workspaces start unchecked until the user chooses them.
-  const [chosenRoles, setChosenRoles] = useState<AgentAccessWorkspaceRole[]>([])
+  const [overrides, setOverrides] = useState<Partial<Record<AgentAccessWorkspaceRole, boolean>>>({})
   const [previousViewState, setPreviousViewState] = useState(view.state)
   if (view.state !== previousViewState) {
     setPreviousViewState(view.state)
-    if (view.state === 'enabled' && chosenRoles.length) setChosenRoles([])
+    if (view.state === 'enabled' && Object.keys(overrides).length) setOverrides({})
   }
-  const prunedRoles = candidates
-    ? chosenRoles.filter((role) => candidates[role].ready)
-    : chosenRoles
-  if (prunedRoles.length !== chosenRoles.length) {
-    setChosenRoles(prunedRoles)
+  if (candidates && ROLES.some((role) => overrides[role] !== undefined && !candidates[role].ready)) {
+    const nextOverrides: Partial<Record<AgentAccessWorkspaceRole, boolean>> = {}
+    for (const role of ROLES) {
+      if (overrides[role] !== undefined && candidates[role].ready) nextOverrides[role] = overrides[role]
+    }
+    setOverrides(nextOverrides)
   }
 
   const activeMembersByRole = useMemo(() => {
@@ -118,7 +118,7 @@ export default function WorkspaceAgentAccessSection({
 
   const selectingInitialRoles = view.state === 'disabled'
   const needsWorkspaceSync = selectingInitialRoles && candidates && !ROLES.some(role => candidates[role].ready)
-  const selectedRoles = ROLES.filter((role) => candidates?.[role].ready && chosenRoles.includes(role))
+  const selectedRoles = ROLES.filter((role) => candidates?.[role].ready && (overrides[role] ?? true))
   const enabledRolesReady = enabledRoles.every((role) => candidates?.[role].ready)
   const hasChangedTarget = enabledRoles.some((role) => {
     const member = activeMembersByRole[role]
@@ -329,11 +329,7 @@ export default function WorkspaceAgentAccessSection({
                         disabled={!candidate.ready || busy}
                         onChange={(event) => {
                           const checked = event.target.checked
-                          setChosenRoles((current) =>
-                            checked
-                              ? (current.includes(role) ? current : [...current, role])
-                              : current.filter((item) => item !== role),
-                          )
+                          setOverrides((current) => ({ ...current, [role]: checked }))
                         }}
                       />
                       {details}

@@ -72,14 +72,7 @@ async function checkRevocation(page: Page, testInfo: TestInfo, action: 'change f
   if (workspaceMode) await openWorkspaceSettings(page, 'Personal')
   await openSyncProvider(page, 'OneDrive')
   await activate('Pull from OneDrive')
-  if (workspaceMode) {
-    await openAssistantSettings(page)
-    const personalCheckbox = panel.getByLabel('Include Personal in Agent access')
-    await expect(personalCheckbox).toBeEnabled()
-    await expect(personalCheckbox).not.toBeChecked()
-    await expect(enable).toBeDisabled()
-    await personalCheckbox.check()
-  }
+  if (workspaceMode) await openAssistantSettings(page)
   await expect(enable).toBeEnabled()
   await expect.poll(() => relayReady).toBe(true)
   await activate(enableButtonName)

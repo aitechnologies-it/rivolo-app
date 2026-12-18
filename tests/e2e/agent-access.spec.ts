@@ -24,12 +24,6 @@ async function connect(page: Page) {
     name: workspaceMode ? 'Enable Agent access' : 'Enable for Dropbox',
     exact: true,
   })
-  if (workspaceMode) {
-    const personalCheckbox = root.getByLabel('Include Personal in Agent access')
-    await expect(personalCheckbox).not.toBeChecked()
-    await expect(enableButton).toBeDisabled()
-    await personalCheckbox.check()
-  }
   await enableButton.click()
   await expect(page.getByText('No access tokens yet.', { exact: true })).toBeVisible()
   await expect.poll(() => page.evaluate(() => localStorage.getItem('rivolo.db.persisted-revision'))).not.toBe(revision)
@@ -100,11 +94,6 @@ test('J8: create, dismiss, reload, revoke and disable Agent access through actua
   const after = await (await page.request.get('/__fixtures/snapshot')).json()
   expect(after.profiles[0].revoked_at).toBeTruthy()
   expect(after.profiles[0].encrypted_refresh_token).toBe('')
-  if (workspaceMode) {
-    const personalCheckbox = page.getByLabel('Include Personal in Agent access')
-    await expect(personalCheckbox).not.toBeChecked()
-    await personalCheckbox.check()
-  }
   await page.getByRole('button', { name: enableButtonName, exact: true }).click()
   await expect(page.getByRole('button', { name: 'Create token', exact: true })).toBeVisible()
   expect(await bearerStatus(page, token)).toBe(401)
