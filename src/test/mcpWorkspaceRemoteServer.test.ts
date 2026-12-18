@@ -738,4 +738,40 @@ describe('Remote MCP two-workspace routing', () => {
     expect(sparse2.count).toBe(40)
     expect(sparse2.has_more).toBe(false)
   })
+
+  it('rejects a hosted OneDrive missing-day read when the notebook folder itself disappeared', async () => {
+    const db = new SqliteD1()
+    const env = createEnv(db)
+    const profiles = new ProviderProfileRepository(env.MCP_DB, ENCRYPTION_SECRET)
+    const connections = new McpConnectionRepository(env.MCP_DB, ENCRYPTION_SECRET)
+    const tokens = new McpPersonalTokenRepository(env.MCP_DB)
+    const personal = createNamespacedGraph('p-drive', 'p-root')
+    const personalProfile = await profiles.createOrUpdate({
+      provider: 'onedrive', providerAccountId: 'ms-missing', providerEmail: 'm@aitechnologies.it', providerName: 'Missing',
+      target: { folder: personal.folder, folderName: 'Personal' }, timeZone: 'UTC', refreshToken: 'ms-missing-p',
+    })
+    const conn = await connections.createConnection([
+      { role: 'personal', profileId: personalProfile.profileId },
+    ])
+    const { token } = await tokens.createForConnection(conn.connectionId, 'Missing folder PAT')
+    // Remove the notebook folder itself before reading a non-existent day.
+    personal.graph.items.delete(personal.graph.folder)
+    const missingRouter: typeof fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === 'https://login.microsoftonline.com/common/oauth2/v2.0/token') {
+        return Response.json({ access_token: 'p-access', refresh_token: 'ms-missing-p', expires_in: 3600 })
+      }
+      if (personal.matches(url)) return personal.handle(input, init)
+      throw new Error(`Unexpected fetch: ${url}`)
+    })
+    const result = await mcpCall(
+      env,
+      token,
+      'tools/call',
+      { name: 'get_day', arguments: { workspace: 'personal', day_id: '2026-10-09' } },
+      missingRouter,
+    )
+    expect(result.body.result?.isError).toBe(true)
+    expect(result.body.result?.content?.[0]?.text).toContain('notebook folder is missing')
+  })
 })

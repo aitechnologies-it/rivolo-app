@@ -115,3 +115,50 @@ it('binds Personal with its own folder when the setup started from Team', async 
   expect(await personal.sync.getActiveProviderId()).toBe('onedrive')
   expect(await personal.oneDriveState.getOneDriveState()).toMatchObject({ connected: true, accountId: 'alice', filePath: '/Rivolo' })
 })
+
+it('snapshots workspace generations and skips any secondary workspace that changed before or during exchange', async () => {
+  vi.stubEnv('VITE_TEAM_ONEDRIVE_FOLDER', '/Team')
+  const { startOneDriveSetup, oneDriveSetupConnections, finishOneDriveSetup, getWorkspaceProviders, personalId, teamId } = await load()
+  const personal = getWorkspaceProviders(personalId)
+  const team = getWorkspaceProviders(teamId)
+  let capturedState = ''
+  const startSpy = vi.spyOn(personal.oneDriveAuth, 'startOneDriveAuth').mockImplementation(async (beforeRedirect) => {
+    capturedState = 'snap-state'
+    beforeRedirect?.(capturedState)
+  })
+  try {
+    await startOneDriveSetup(personalId)
+  } finally {
+    startSpy.mockRestore()
+  }
+  expect(capturedState).toBe('snap-state')
+  expect(await oneDriveSetupConnections(personalId, capturedState)).toEqual([teamId])
+
+  // If Team's OneDrive target generation changes before exchange, alsoConnect excludes it.
+  await team.oneDriveState.updateOneDriveFilePath('/CustomTeam')
+  expect(await oneDriveSetupConnections(personalId, capturedState)).toEqual([])
+
+  // Even if alsoConnected still named Team, finishOneDriveSetup revalidates and skips it.
+  await personal.oneDriveState.updateOneDriveState({ connected: true, accountId: 'alice' })
+  const personalState = await personal.oneDriveState.getOneDriveState()
+  expect(await finishOneDriveSetup(personalId, capturedState, [teamId], personalState.targetGeneration)).toBe(true)
+  expect(await team.sync.getActiveProviderId()).toBeNull()
+  expect((await team.oneDriveState.getOneDriveState()).filePath).toBe('/CustomTeam')
+})
+
+it('refuses to bind secondary workspaces when the initiating workspace generation changed after sign-in', async () => {
+  vi.stubEnv('VITE_TEAM_ONEDRIVE_FOLDER', '/Team')
+  const { planOneDriveSetup, finishOneDriveSetup, getWorkspaceProviders, personalId, teamId } = await load()
+  const teamBefore = await getWorkspaceProviders(teamId).oneDriveState.getOneDriveState()
+  window.sessionStorage.setItem('rivolo.workspace.onedrive-setup', JSON.stringify({
+    ...await planOneDriveSetup(),
+    oauthState: 'gen-state',
+    snapshots: { [teamId]: { targetGeneration: teamBefore.targetGeneration, activeProvider: null } },
+  }))
+  const personal = getWorkspaceProviders(personalId)
+  const afterSignIn = await personal.oneDriveState.updateOneDriveState({ connected: true, accountId: 'alice' })
+  // Simulate an external change incrementing Personal's generation before finishOneDriveSetup runs.
+  await personal.oneDriveState.updateOneDriveFilePath('/Other')
+  expect(await finishOneDriveSetup(personalId, 'gen-state', [teamId], afterSignIn.targetGeneration)).toBe(true)
+  expect(await getWorkspaceProviders(teamId).sync.getActiveProviderId()).toBeNull()
+})

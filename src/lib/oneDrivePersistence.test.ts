@@ -1,6 +1,7 @@
 // @vitest-environment node
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { closeStorage, createStorage, reopenStorage, type Storage } from '../test/helpers/storage'
+import { createGraphFixture } from '../test/oneDriveGraphFixture'
 
 // OneDrive sync against upstream's durable persistence layer: real SQLite,
 // real draft registry and real IndexedDB snapshots.
@@ -10,10 +11,13 @@ afterEach(() => { closeStorage(storage) })
 
 const dayId = '2026-10-01'
 const target = { provider: 'onedrive' as const, folder: '/drives/owner/items/notebook', account: 'alice', generation: 1 }
-const connect = () => storage.settings.setJsonSetting('onedrive.state', {
-  connected: true, accountId: target.account, folderId: target.folder, targetGeneration: target.generation,
-  localDirty: false, localRevision: 0,
-})
+const connect = async () => {
+  await storage.settings.setJsonSetting('sync.state', { activeProvider: 'onedrive' })
+  await storage.settings.setJsonSetting('onedrive.state', {
+    connected: true, accountId: target.account, folderId: target.folder, targetGeneration: target.generation,
+    localDirty: false, localRevision: 0,
+  })
+}
 const oneDriveState = async () => storage.settings.getJsonSetting<{ localDirty: boolean; localRevision: number }>('onedrive.state')
 const checkpoint = (localRevision: number) => ({
   dayId, item: null, eTag: null, baseline: null, uploadedHash: null, localRevision, deleted: false,
@@ -95,5 +99,68 @@ describe('OneDrive with durable note persistence', () => {
     await daily.applyDailyDocument(target, assertTargetInDatabase, dayId, remoteDocument('Remote'), sourceRevision, checkpoint(sourceRevision))
     storage = await reopenStorage(storage)
     expect((await storage.repository.getDay(dayId))?.contentMd).toBe('Remote')
+  })
+
+  it('rejects a remote day when the active sync provider switches away from OneDrive', async () => {
+    await connect()
+    const { assertTargetInDatabase } = await import('./oneDriveDailyState')
+    await storage.repository.saveDay(dayId, 'Saved')
+    const daily = await import('./dailySyncState')
+    const sourceRevision = (await daily.getDayChange(dayId)).revision
+    await storage.settings.setJsonSetting('sync.state', { activeProvider: 'dropbox' })
+
+    await expect(daily.applyDailyDocument(target, assertTargetInDatabase, dayId, remoteDocument('Remote'), sourceRevision, checkpoint(sourceRevision)))
+      .rejects.toThrow('account or notebook changed')
+    expect((await storage.repository.getDay(dayId))?.contentMd).toBe('Saved')
+  })
+
+  it('persists a pending OneDrive upload before commit so restart recovers a lost Graph reply', async () => {
+    const graph = createGraphFixture()
+    const dayDoc = remoteDocument('Original')
+    const item = graph.addDay(dayId, dayDoc)
+    await storage.settings.setJsonSetting('sync.state', { activeProvider: 'onedrive' })
+    await storage.settings.setJsonSetting('onedrive.state', {
+      connected: true, accountId: 'alice', accountName: 'Alice', filePath: '/Rivolo', folderId: graph.folder,
+      targetGeneration: 1, migrationStatus: 'complete', localDirty: false, localRevision: 0,
+    })
+    await storage.repository.saveDay(dayId, 'Original', 'Thursday')
+    const dailyState = await import('./dailySyncState')
+    const liveTarget = { provider: 'onedrive' as const, folder: graph.folder, account: 'alice', generation: 1 }
+    await dailyState.writeDailyState(liveTarget, {
+      dayId, item: `/drives/drive/items/${item.id}`, eTag: item.eTag, baseline: dayDoc,
+      uploadedHash: await (await import('./syncHash')).hashSyncContent(dayDoc),
+      localRevision: (await dailyState.getDayChange(dayId)).revision, deleted: false,
+    })
+    await storage.repository.saveDay(dayId, 'Edited offline', 'Thursday')
+
+    let dropCommitReply = true
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/onedrive/token') return Response.json({ accessToken: 'token', expiresAt: Date.now() + 3600_000 })
+      if (url.includes('/me?$select=')) return Response.json({ id: 'alice', displayName: 'Alice', mail: 'alice@example.com', userPrincipalName: 'alice@example.com' })
+      const response = await graph.fetch(input, init)
+      if (dropCommitReply && url.endsWith(`/file-${dayId}`) && init?.method === 'PUT') {
+        dropCommitReply = false
+        throw new TypeError('Failed to fetch')
+      }
+      return response
+    })
+    try {
+      const { pushToOneDrive } = await import('./oneDrive')
+      await expect(pushToOneDrive()).rejects.toThrow('Failed to fetch')
+      expect(graph.counters.commits).toEqual([dayId])
+
+      // Simulate a full app restart: durablePending must survive reopen and recover without re-uploading.
+      storage = await reopenStorage(storage)
+      const reopenedDaily = await import('./dailySyncState')
+      expect((await reopenedDaily.getDailyState(liveTarget, dayId))?.pending).toBeTruthy()
+      const reopenedOneDrive = await import('./oneDrive')
+      expect(await reopenedOneDrive.pushToOneDrive()).toMatchObject({ status: 'clean' })
+      expect(graph.counters.commits).toEqual([dayId])
+      expect((await reopenedDaily.getDailyState(liveTarget, dayId))?.pending).toBeNull()
+      expect((await storage.repository.getDay(dayId))?.contentMd).toBe('Edited offline')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

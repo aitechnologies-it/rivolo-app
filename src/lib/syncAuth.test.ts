@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAccessTokenCache, createAuthorizedFetch, parseApiError } from './syncAuth'
 
 describe('parseApiError', () => {
@@ -80,21 +80,76 @@ describe('createAuthorizedFetch', () => {
   })
 })
 
-it('isolates workspaces and discards a late refresh after the sign-in changes', async () => {
-  const account = { label: 'Dropbox', recordedAccount: async () => null, accountOf: async () => null, disconnect: vi.fn() }
-  const first = createAccessTokenCache('dropbox', 'first', account)
-  const other = createAccessTokenCache('dropbox', 'other', account)
+describe('createAccessTokenCache', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
   const token = (accessToken: string) => ({ accessToken, expiresAt: Date.now() + 3600_000 })
-  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) =>
-    Response.json(token(new Headers(init.headers).get('X-Rivolo-Connection')!)))
-  try {
+  const account = (options: { accountOf?: () => Promise<string> } = {}) => ({
+    label: 'Dropbox', recordedAccount: async () => options.accountOf ? 'alice' : null,
+    accountOf: options.accountOf ?? (async () => null), disconnect: vi.fn(async () => undefined),
+  })
+
+  it('isolates workspaces and discards a late refresh after the sign-in changes', async () => {
+    const owner = account()
+    const first = createAccessTokenCache('dropbox', 'first', owner)
+    const other = createAccessTokenCache('dropbox', 'other', owner)
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) =>
+      Response.json(token(new Headers(init.headers).get('X-Rivolo-Connection')!)))
     const late = first.getAccessToken()
     const separate = other.getAccessToken()
     first.setToken(token('new sign-in'))
     await expect(late).rejects.toThrow('sign-in changed')
     expect(await separate).toBe('other')
     expect(await first.getAccessToken()).toBe('new sign-in')
-  } finally {
-    vi.unstubAllGlobals()
-  }
+  })
+
+  it.each([
+    ['succeeds', () => Response.json(token('late refresh'))],
+    ['is refused', () => Response.json({ message: 'Expired.' }, { status: 401 })],
+  ])('keeps a new sign-in when an earlier refresh %s late', async (_outcome, reply) => {
+    const owner = account()
+    const cache = createAccessTokenCache('dropbox', undefined, owner)
+    vi.stubGlobal('fetch', async () => reply())
+    const late = cache.getAccessToken()
+    cache.setToken(token('new sign-in'))
+    await expect(late).rejects.toThrow('sign-in changed')
+    expect(owner.disconnect).not.toHaveBeenCalled()
+    expect(await cache.getAccessToken()).toBe('new sign-in')
+  })
+
+  it.each(['alice', 'bob'])('ignores an account check for %s that finishes after the sign-in changes', async (checked) => {
+    vi.stubEnv('VITE_APP_IDENTITY', 'ait')
+    vi.resetModules()
+    const { createAccessTokenCache: createCache } = await import('./syncAuth')
+    let answer!: (id: string) => void
+    const asked = Promise.withResolvers<void>()
+    const owner = account({ accountOf: () => { asked.resolve(); return new Promise((resolve) => { answer = resolve }) } })
+    const cache = createCache('dropbox', undefined, owner)
+    vi.stubGlobal('fetch', async () => Response.json(token('late refresh')))
+    const late = cache.getAccessToken()
+    await asked.promise
+    cache.setToken(token('new sign-in'))
+    answer(checked)
+    await expect(late).rejects.toThrow('sign-in changed')
+    expect(owner.disconnect).not.toHaveBeenCalled()
+    expect(await cache.getAccessToken()).toBe('new sign-in')
+  })
+
+  it('disconnects only the workspace whose refresh is refused', async () => {
+    const refused = account(), working = account()
+    const first = createAccessTokenCache('dropbox', 'first', refused)
+    const other = createAccessTokenCache('dropbox', 'other', working)
+    const slots: (string | null)[] = []
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      const slot = new Headers(init.headers).get('X-Rivolo-Connection')
+      slots.push(slot)
+      return slot === 'first' ? Response.json({ message: 'Expired.' }, { status: 401 }) : Response.json(token(`${slot} token`))
+    })
+    const results = await Promise.allSettled([first.getAccessToken(), other.getAccessToken(), first.getAccessToken(), other.getAccessToken()])
+    expect(results.map((result) => result.status)).toEqual(['rejected', 'fulfilled', 'rejected', 'fulfilled'])
+    expect(slots).toEqual(['first', 'other'])
+    expect(refused.disconnect).toHaveBeenCalledOnce()
+    expect(working.disconnect).not.toHaveBeenCalled()
+    expect(await other.getAccessToken()).toBe('other token')
+    expect(slots).toHaveLength(2)
+  })
 })

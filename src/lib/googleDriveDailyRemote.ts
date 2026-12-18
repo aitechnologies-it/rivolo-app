@@ -22,7 +22,11 @@ type Entry = {
 type File = { ref: string; revision: string; folder: string; dayId: string; modifiedAt?: string; duplicate?: boolean }
 type Revision = { id: string; modifiedTime: string }
 
-class DriveConflict extends Error {}
+class DriveConflict extends Error {
+  constructor(message = 'Google Drive changed this day during sync. Sync will retry.') {
+    super(message)
+  }
+}
 class DriveDeleteUncertain extends Error {
   readonly file: File
 

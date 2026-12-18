@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { mergeOneDriveNotebooks, mergeOneDriveLines } from './oneDriveMerge'
+import { mergeOneDriveNotebooks, mergeOneDriveNotebooksWithAuthors, mergeOneDriveLines } from './oneDriveMerge'
 import { parseMarkdown } from './markdown'
+import { readNotebookAuthors, writeNotebookAuthors } from './oneDriveBlame'
 
 describe('OneDrive additions across blank lines', () => {
   it('keeps both users’ new paragraphs together, remote first', () => {
@@ -51,6 +52,12 @@ describe('OneDrive whole notebook merge', () => {
     const base = day('2026-09-30', 'Old')
     expect(() => mergeOneDriveNotebooks(base, base, 'broken')).toThrow('day markers')
     expect(() => mergeOneDriveNotebooks(base, base, `${base}\n\n${base}`)).toThrow('day markers')
+  })
+  it('keeps remote authors when local and remote match without a baseline', async () => {
+    const remote = await writeNotebookAuthors(day('2026-09-30', 'One\nTwo'), new Map([['2026-09-30', ['Bob', 'Carol']]]))
+    const local = day('2026-09-30', 'One\nTwo')
+    const merged = await mergeOneDriveNotebooksWithAuthors('', local, remote, 'Alice')
+    expect((await readNotebookAuthors(merged)).get('2026-09-30')).toEqual(['Bob', 'Carol'])
   })
 })
 
