@@ -388,17 +388,23 @@ describe('OneDrive MCP enable endpoint', () => {
     if (url.startsWith(`https://graph.microsoft.com/v1.0${folder}?`)) return Response.json(item)
     return new Response(null, { status: 404 })
   })
-  const enable = async (env: ReturnType<typeof oneDriveEnv>, target: unknown) => {
+  const enable = async (
+    env: ReturnType<typeof oneDriveEnv>,
+    target: unknown,
+    options: { accountId?: string | null; omitAccountId?: boolean } = {},
+  ) => {
     const providerCookie = await createTokenCookieHeader(
       new Request('https://rivolo.app/api/onedrive/mcp-enable'),
       oneDriveCookieConfig(env),
       'browser-refresh',
     )
+    const body: Record<string, unknown> = { timeZone: 'Europe/Rome', target }
+    if (!options.omitAccountId) body.accountId = options.accountId ?? 'ms-user-1'
     return invoke(
       enableOneDrive,
       mutationRequest(
         '/api/onedrive/mcp-enable',
-        { timeZone: 'Europe/Rome', target },
+        body,
         cookiePair(providerCookie, 'rivolo_onedrive_refresh'),
       ),
       env,
@@ -460,6 +466,41 @@ describe('OneDrive MCP enable endpoint', () => {
 
     expect(response.status).toBe(400)
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('fails closed with an actionable reload error when a cached client omits accountId', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    const response = await enable(oneDriveEnv(new SqliteD1()), { folder }, { omitAccountId: true })
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({
+      code: 'INVALID_REQUEST',
+      message: expect.stringMatching(/reload or update/i),
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('refuses a OneDrive cookie belonging to a different Microsoft account without losing the rotated token', async () => {
+    const db = new SqliteD1()
+    const env = oneDriveEnv(db)
+    const fetchMock = routeMicrosoft({
+      id: 'notebook-1', name: 'Rivolo', folder: {}, parentReference: { driveId: 'drive-1' },
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const response = await enable(env, { folder }, { accountId: 'other-ms-account' })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({
+      code: 'AUTH_RECONNECT',
+      message: expect.stringMatching(/different account/i),
+    })
+    expect(db.get('SELECT COUNT(*) AS count FROM mcp_provider_profiles')?.count).toBe(0)
+    expect(await storedBrowserToken(response, env)).toBe('rotated-refresh')
+    // Folder verification is skipped once account ownership mismatches.
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })
 

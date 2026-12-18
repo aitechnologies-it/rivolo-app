@@ -32,6 +32,7 @@ import {
   CONNECTION_HEADER,
   cookieConfigForSlot,
   createTokenCookieHeader,
+  encryptToken,
 } from '../../functions/_lib/tokenCookie'
 import { onRequestPost as enableDropbox } from '../../functions/api/dropbox/mcp-enable'
 import { onRequestPost as disconnectGoogleDrive } from '../../functions/api/google-drive/disconnect'
@@ -235,6 +236,7 @@ describe('Two-workspace Agent access setup, OAuth, personal tokens and revocatio
         '/api/onedrive/mcp-enable',
         {
           timeZone: 'Europe/Rome',
+          accountId: 'ms-team-account',
           target: { folder: teamFolder },
           setupTransactionId: transactionId,
           workspaceRole: 'team',
@@ -399,6 +401,7 @@ describe('Two-workspace Agent access setup, OAuth, personal tokens and revocatio
               '/api/onedrive/mcp-enable',
               {
                 timeZone: 'Europe/Rome',
+                accountId: 'same-ms-account',
                 target: { folder: personalFolder },
                 setupTransactionId: transactionId,
                 workspaceRole: 'personal',
@@ -417,6 +420,7 @@ describe('Two-workspace Agent access setup, OAuth, personal tokens and revocatio
               '/api/onedrive/mcp-enable',
               {
                 timeZone: 'Europe/Rome',
+                accountId: 'same-ms-account',
                 target: { folder: teamFolder },
                 setupTransactionId: transactionId,
                 workspaceRole: 'team',
@@ -754,7 +758,7 @@ describe('Two-workspace Agent access setup, OAuth, personal tokens and revocatio
       enableOneDrive,
       mutationRequest(
         '/api/onedrive/mcp-enable',
-        { timeZone: 'UTC', target: { folder: teamFolder }, setupTransactionId: tx2, workspaceRole: 'team' },
+        { timeZone: 'UTC', accountId: 'ms-team', target: { folder: teamFolder }, setupTransactionId: tx2, workspaceRole: 'team' },
         [oneDriveCookie, sc2],
       ),
       env,
@@ -869,7 +873,7 @@ describe('Two-workspace Agent access setup, OAuth, personal tokens and revocatio
           enableOneDrive,
           mutationRequest(
             '/api/onedrive/mcp-enable',
-            { timeZone: 'UTC', target: { folder: teamFolder }, setupTransactionId: txId, workspaceRole: 'team' },
+            { timeZone: 'UTC', accountId: 'ms-k', target: { folder: teamFolder }, setupTransactionId: txId, workspaceRole: 'team' },
             [msCookie, sc],
           ),
           env,
@@ -962,6 +966,7 @@ describe('Two-workspace Agent access setup, OAuth, personal tokens and revocatio
       transactionId: tx1.transactionId,
       browserToken: tx1.browserToken,
       role: 'team',
+      accountVerified: true,
       input: {
         provider: 'onedrive',
         providerAccountId: 'ms-s1',
@@ -1075,6 +1080,7 @@ describe('Two-workspace Agent access setup, OAuth, personal tokens and revocatio
       transactionId: txFail.transactionId,
       browserToken: txFail.browserToken,
       role: 'personal',
+      accountVerified: true,
       input: {
         provider: 'onedrive',
         providerAccountId: 'ms-atomic',
@@ -1149,6 +1155,7 @@ describe('Two-workspace Agent access setup, OAuth, personal tokens and revocatio
         transactionId: txFail.transactionId,
         browserToken: txFail.browserToken,
         role: 'personal',
+        accountVerified: true,
         input: {
           provider: 'onedrive',
           providerAccountId: 'ms-atomic',
@@ -1243,6 +1250,7 @@ describe('Two-workspace Agent access setup, OAuth, personal tokens and revocatio
       transactionId: txRestage.transactionId,
       browserToken: txRestage.browserToken,
       role: 'team',
+      accountVerified: true,
       input: {
         provider: 'onedrive',
         providerAccountId: 'ms-restage',
@@ -1265,6 +1273,7 @@ describe('Two-workspace Agent access setup, OAuth, personal tokens and revocatio
             transactionId: txRestage.transactionId,
             browserToken: txRestage.browserToken,
             role: 'team',
+            accountVerified: true,
             input: {
               provider: 'onedrive',
               providerAccountId: 'ms-restage',
@@ -1300,5 +1309,256 @@ describe('Two-workspace Agent access setup, OAuth, personal tokens and revocatio
     expect(
       db.get(`SELECT profile_id FROM mcp_provider_profiles WHERE daily_folder_id = '/drives/d/items/folder-a'`),
     ).toBeUndefined()
+  })
+
+  it('commits a single-workspace mixed-case OneDrive folder with exact D1 target_key matching', async () => {
+    const db = new SqliteD1()
+    const env = createEnv(db)
+    const mixedFolder = oneDriveFolder('Drive-AbC', 'Folder-XyZ')
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url === 'https://login.microsoftonline.com/common/oauth2/v2.0/token') {
+          return Response.json({ access_token: 'ms-mixed-access', expires_in: 3600, refresh_token: 'ms-mixed-rot' })
+        }
+        if (url.startsWith('https://graph.microsoft.com/v1.0/me?')) {
+          return Response.json({ id: 'ms-mixed-acct', displayName: 'Mixed User', mail: 'mixed@aitechnologies.it' })
+        }
+        if (url.startsWith(`https://graph.microsoft.com/v1.0${mixedFolder}?`)) {
+          return Response.json({
+            id: 'Folder-XyZ',
+            name: 'Mixed Case Notes',
+            folder: {},
+            parentReference: { driveId: 'Drive-AbC' },
+          })
+        }
+        throw new Error(`Unexpected fetch: ${url}`)
+      }),
+    )
+
+    const msCookie = (
+      await createTokenCookieHeader(
+        new Request(`${ORIGIN}/api/onedrive/mcp-enable`),
+        oneDriveCookieConfig(env),
+        'ms-mixed-refresh',
+      )
+    ).split(';', 1)[0]
+
+    const started = await invoke(
+      startSetup,
+      mutationRequest('/api/mcp/setup/start', { roles: ['personal'] }),
+      env,
+    )
+    const { transactionId } = (await started.json()) as { transactionId: string }
+    const setupCookie = cookiePair(started, MCP_SETUP_COOKIE)
+
+    const staged = await invoke(
+      enableOneDrive,
+      mutationRequest(
+        '/api/onedrive/mcp-enable',
+        {
+          timeZone: 'Europe/Rome',
+          accountId: 'ms-mixed-acct',
+          target: { folder: mixedFolder },
+          setupTransactionId: transactionId,
+          workspaceRole: 'personal',
+        },
+        [msCookie, setupCookie],
+      ),
+      env,
+    )
+    expect(staged.status).toBe(200)
+
+    const committed = await invoke(
+      commitSetup,
+      mutationRequest('/api/mcp/setup/commit', { transactionId }, [setupCookie]),
+      env,
+    )
+    expect(committed.status).toBe(200)
+    expect(await committed.json()).toMatchObject({
+      enabled: true,
+      mode: 'connection',
+      members: [
+        {
+          role: 'personal',
+          profile: {
+            provider: 'onedrive',
+            providerAccountId: 'ms-mixed-acct',
+            target: { folder: mixedFolder, folderName: 'Mixed Case Notes' },
+          },
+        },
+      ],
+    })
+    expect(
+      db.get<{ target_key: string }>('SELECT target_key FROM mcp_provider_profiles')?.target_key,
+    ).toBe(mixedFolder)
+  })
+
+  it('rejects two Microsoft accounts targeting the same shared OneDrive folder with different casing, while keeping profile ownership account-scoped', async () => {
+    const db = new SqliteD1()
+    const env = createEnv(db)
+    const setup = new McpSetupTransactionRepository(env.MCP_DB, env.MCP_PROVIDER_TOKEN_ENCRYPTION_KEY)
+
+    const txDup = await setup.start(['personal', 'team'])
+    await setup.stageTarget({
+      transactionId: txDup.transactionId,
+      browserToken: txDup.browserToken,
+      role: 'personal',
+      accountVerified: true,
+      input: {
+        provider: 'onedrive',
+        providerAccountId: 'ms-account-a',
+        providerEmail: 'alice@example.com',
+        providerName: 'Alice',
+        target: { folder: '/drives/Shared-Drive/items/Shared-Folder', folderName: 'Shared Notes' },
+        dailyFolderId: '/drives/Shared-Drive/items/Shared-Folder',
+        timeZone: 'Europe/Rome',
+        refreshToken: 'ms-ref-a',
+      },
+    })
+    await setup.stageTarget({
+      transactionId: txDup.transactionId,
+      browserToken: txDup.browserToken,
+      role: 'team',
+      accountVerified: true,
+      input: {
+        provider: 'onedrive',
+        providerAccountId: 'ms-account-b',
+        providerEmail: 'bob@example.com',
+        providerName: 'Bob',
+        target: { folder: '/drives/shared-drive/items/shared-folder', folderName: 'Shared Notes' },
+        dailyFolderId: '/drives/shared-drive/items/shared-folder',
+        timeZone: 'Europe/Rome',
+        refreshToken: 'ms-ref-b',
+      },
+    })
+
+    await expect(
+      setup.commit({ transactionId: txDup.transactionId, browserToken: txDup.browserToken }),
+    ).rejects.toMatchObject({ status: 409, code: 'DUPLICATE_TARGET' })
+    expect(db.get('SELECT COUNT(*) AS count FROM mcp_provider_profiles')?.count).toBe(0)
+    expect(db.get('SELECT COUNT(*) AS count FROM mcp_connections')?.count).toBe(0)
+
+    // Profile ownership and convergence still distinguish accounts for single-workspace re-enable.
+    const txA = await setup.start(['team'])
+    await setup.stageTarget({
+      transactionId: txA.transactionId,
+      browserToken: txA.browserToken,
+      role: 'team',
+      accountVerified: true,
+      input: {
+        provider: 'onedrive',
+        providerAccountId: 'ms-account-a',
+        providerEmail: 'alice@example.com',
+        providerName: 'Alice',
+        target: { folder: '/drives/Shared-Drive/items/Shared-Folder', folderName: 'Shared Notes' },
+        dailyFolderId: '/drives/Shared-Drive/items/Shared-Folder',
+        timeZone: 'Europe/Rome',
+        refreshToken: 'ms-ref-a',
+      },
+    })
+    const { connection: connA } = await setup.commit({
+      transactionId: txA.transactionId,
+      browserToken: txA.browserToken,
+    })
+
+    const txB = await setup.start(['team'])
+    await setup.stageTarget({
+      transactionId: txB.transactionId,
+      browserToken: txB.browserToken,
+      role: 'team',
+      accountVerified: true,
+      input: {
+        provider: 'onedrive',
+        providerAccountId: 'ms-account-b',
+        providerEmail: 'bob@example.com',
+        providerName: 'Bob',
+        target: { folder: '/drives/Shared-Drive/items/Shared-Folder', folderName: 'Shared Notes' },
+        dailyFolderId: '/drives/Shared-Drive/items/Shared-Folder',
+        timeZone: 'Europe/Rome',
+        refreshToken: 'ms-ref-b',
+      },
+    })
+    const { connection: connB } = await setup.commit({
+      transactionId: txB.transactionId,
+      browserToken: txB.browserToken,
+      existingConnectionId: connA.connectionId,
+    })
+    expect(connB.connectionId).not.toBe(connA.connectionId)
+    expect(connB.members[0].profile.providerAccountId).toBe('ms-account-b')
+    const oldProfile = db.get<{ revoked_at: string | null }>(
+      `SELECT revoked_at FROM mcp_provider_profiles WHERE provider_account_id = 'ms-account-a'`,
+    )
+    expect(oldProfile?.revoked_at).toBeTruthy()
+  })
+
+  it('rejects pre-upgrade unverified staged OneDrive rows at commit while preserving already-committed idempotency', async () => {
+    const db = new SqliteD1()
+    const env = createEnv(db)
+    const setup = new McpSetupTransactionRepository(env.MCP_DB, env.MCP_PROVIDER_TOKEN_ENCRYPTION_KEY)
+
+    // 1. Simulate a pre-upgrade staged OneDrive target whose encrypted_refresh_token
+    // stores only the raw refresh token without the verified-account envelope.
+    const txLegacy = await setup.start(['team'])
+    const rawPreUpgradeToken = await encryptToken(
+      'pre-upgrade-ms-refresh',
+      env.MCP_PROVIDER_TOKEN_ENCRYPTION_KEY,
+    )
+    await env.MCP_DB.prepare(
+      `INSERT INTO mcp_setup_targets (
+        transaction_id, workspace_role, provider, provider_account_id,
+        provider_email, provider_name, daily_folder_id, onedrive_folder_name,
+        time_zone, encrypted_refresh_token, verified_at
+      ) VALUES (?, 'team', 'onedrive', 'ms-legacy', 'legacy@aitechnologies.it', 'Legacy',
+        '/drives/d/items/legacy-folder', 'Legacy Team', 'UTC', ?, ?)`,
+    )
+      .bind(txLegacy.transactionId, rawPreUpgradeToken, new Date().toISOString())
+      .run()
+
+    await expect(
+      setup.commit({ transactionId: txLegacy.transactionId, browserToken: txLegacy.browserToken }),
+    ).rejects.toMatchObject({ status: 401, code: 'SETUP_EXPIRED' })
+    expect(db.get('SELECT COUNT(*) AS count FROM mcp_provider_profiles')?.count).toBe(0)
+    expect(db.get('SELECT COUNT(*) AS count FROM mcp_connections')?.count).toBe(0)
+
+    // 2. A transaction that was already committed before rollout still recovers idempotently.
+    const txDone = await setup.start(['team'])
+    await setup.stageTarget({
+      transactionId: txDone.transactionId,
+      browserToken: txDone.browserToken,
+      role: 'team',
+      accountVerified: true,
+      input: {
+        provider: 'onedrive',
+        providerAccountId: 'ms-committed',
+        providerEmail: 'committed@aitechnologies.it',
+        providerName: 'Committed',
+        target: { folder: '/drives/d/items/committed-folder', folderName: 'Committed Team' },
+        dailyFolderId: '/drives/d/items/committed-folder',
+        timeZone: 'UTC',
+        refreshToken: 'ms-committed-refresh',
+      },
+    })
+    const firstCommit = await setup.commit({
+      transactionId: txDone.transactionId,
+      browserToken: txDone.browserToken,
+    })
+    expect(firstCommit.alreadyCommitted).toBe(false)
+
+    // Even if the historical staged row holds a pre-upgrade raw encrypted token,
+    // committed_connection_id short-circuits and returns the active connection.
+    await env.MCP_DB.prepare(
+      'UPDATE mcp_setup_targets SET encrypted_refresh_token = ? WHERE transaction_id = ?',
+    )
+      .bind(rawPreUpgradeToken, txDone.transactionId)
+      .run()
+    const replayedCommit = await setup.commit({
+      transactionId: txDone.transactionId,
+      browserToken: txDone.browserToken,
+    })
+    expect(replayedCommit.alreadyCommitted).toBe(true)
+    expect(replayedCommit.connection.connectionId).toBe(firstCommit.connection.connectionId)
   })
 })
