@@ -11,6 +11,7 @@ import {
   AGENT_ACCESS_ONBOARDING_EVENT,
   AGENT_ACCESS_ONBOARDING_RETRY_EVENT,
   failOnboardingAgentAccess,
+  matchesOnboardingBinding,
   onboardingRequest,
   pendingOnboardingRoles,
   planOnboardingAgentEnable,
@@ -18,6 +19,7 @@ import {
   type OnboardingEnableSelection,
 } from '../../lib/agentAccessOnboarding'
 import { fixedWorkspacesEnabled } from '../../lib/deploymentPolicy'
+import type { WorkspaceRegistry } from '../../lib/workspaceRegistry'
 import { useWorkspaceStore } from '../../lib/workspaceRuntime'
 import { loadWorkspaceAgentCandidates } from '../../lib/workspaceAgentAccess'
 
@@ -74,12 +76,47 @@ const failureCopy = (error: unknown) => {
   }
 }
 
-const enableSelections = async (selections: OnboardingEnableSelection[]) => {
+class StaleOnboardingBindingError extends Error {}
+
+const verifySelectionsStillBound = async (
+  selections: OnboardingEnableSelection[],
+  registry: WorkspaceRegistry,
+) => {
+  const active = onboardingRequest()
+  const activeByRole = new Map(active?.bindings.map((binding) => [binding.role, binding]) ?? [])
+  const freshCandidates = await loadWorkspaceAgentCandidates(registry)
+  for (const selection of selections) {
+    const pending = activeByRole.get(selection.role)
+    const candidate = freshCandidates[selection.role]
+    const target = candidate?.enableTarget
+    if (
+      !pending ||
+      pending.workspaceId !== selection.binding.workspaceId ||
+      pending.accountId !== selection.binding.accountId ||
+      pending.targetGeneration !== selection.binding.targetGeneration ||
+      !matchesOnboardingBinding(selection.binding, candidate) ||
+      !candidate.ready ||
+      !target ||
+      target.provider !== 'onedrive' ||
+      selection.target.provider !== 'onedrive' ||
+      target.folder !== selection.target.folder ||
+      target.accountId !== selection.target.accountId
+    ) {
+      throw new StaleOnboardingBindingError('OneDrive settings changed during onboarding.')
+    }
+  }
+}
+
+const enableSelections = async (
+  selections: OnboardingEnableSelection[],
+  registry: WorkspaceRegistry,
+) => {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   // Always the staged setup, even for one notebook: it verifies every folder
   // before committing, and a later run cannot replace an existing profile.
   const started = await startAgentAccessSetup(selections.map((selection) => selection.role))
   for (const selection of selections) {
+    await verifySelectionsStillBound([selection], registry)
     await stageAgentAccessTarget(
       selection.target,
       timeZone,
@@ -88,6 +125,8 @@ const enableSelections = async (selections: OnboardingEnableSelection[]) => {
       selection.role,
     )
   }
+  // Revalidate every original consent binding immediately before final commit.
+  await verifySelectionsStillBound(selections, registry)
   await commitAgentAccessSetup(started.transactionId)
 }
 
@@ -136,17 +175,22 @@ export const useOnboardingAgentAccess = () => {
         if (!request) return
         const candidates = await loadWorkspaceAgentCandidates(registry)
         if (cancelled) return
-        const plan = planOnboardingAgentEnable(request.roles, candidates)
+        const plan = planOnboardingAgentEnable(request.bindings, candidates)
+        if (plan.stale.length) {
+          settleOnboardingAgentAccess(plan.stale)
+        }
+        const activeBindings = request.bindings.filter((binding) => !plan.stale.includes(binding.role))
+        if (!activeBindings.length) return
         if (request.expired) {
-          const connected = request.roles.some((role) => candidates[role].connected)
+          const connected = activeBindings.some((binding) => candidates[binding.role].connected)
           failOnboardingAgentAccess({
-            roles: request.roles,
+            bindings: activeBindings,
             code: connected ? 'TIMEOUT' : 'AUTH_REQUIRED',
             message: connected
               ? 'Setup didn’t finish in time. Try again.'
               : 'Reconnect OneDrive, then try again.',
           })
-          settleOnboardingAgentAccess(request.roles)
+          settleOnboardingAgentAccess(activeBindings.map((binding) => binding.role))
           announce()
           return
         }
@@ -169,16 +213,23 @@ export const useOnboardingAgentAccess = () => {
           return
         }
         try {
-          await enableSelections(plan.enable)
+          await enableSelections(plan.enable, registry)
         } catch (error) {
           if (cancelled) return
+          if (error instanceof StaleOnboardingBindingError) {
+            settleOnboardingAgentAccess(plan.enable.map((selection) => selection.role))
+            return
+          }
           const failure = failureCopy(error)
           if (!failure) {
             // Transport failure: keep the request and try again later.
             schedule()
             return
           }
-          failOnboardingAgentAccess({ ...failure, roles: plan.enable.map((selection) => selection.role) })
+          failOnboardingAgentAccess({
+            ...failure,
+            bindings: plan.enable.map((selection) => selection.binding),
+          })
           settleOnboardingAgentAccess(plan.enable.map((selection) => selection.role))
           announce()
           return

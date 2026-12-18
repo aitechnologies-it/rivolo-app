@@ -52,18 +52,24 @@ it('binds Team to the shared folder with the account that signed in for Personal
   await personal.oneDriveState.updateOneDriveState({ connected: true, accountId: 'alice', accountEmail: 'alice@contoso.com', accountName: 'Alice' })
   await personal.sync.setActiveProviderId('onedrive')
 
-  expect(await finishOneDriveSetup(personalId, 'hero-state', [teamId])).toBe(true)
+  const personalAfter = await personal.oneDriveState.getOneDriveState()
+  const bound = await finishOneDriveSetup(personalId, 'hero-state', [teamId])
   const team = getWorkspaceProviders(teamId)
+  const teamAfter = await team.oneDriveState.getOneDriveState()
+  expect(bound).toEqual([
+    { role: 'personal', workspaceId: personalId, accountId: 'alice', targetGeneration: personalAfter.targetGeneration },
+    { role: 'team', workspaceId: teamId, accountId: 'alice', targetGeneration: teamAfter.targetGeneration },
+  ])
   expect(await team.sync.getActiveProviderId()).toBe('onedrive')
-  expect(await team.oneDriveState.getOneDriveState()).toMatchObject({
+  expect(teamAfter).toMatchObject({
     connected: true,
     accountId: 'alice',
     accountEmail: 'alice@contoso.com',
     filePath: 'https://contoso-my.sharepoint.com/:f:/g/personal/team/rivolo',
   })
-  expect((await personal.oneDriveState.getOneDriveState()).filePath).toBe('/Rivolo')
+  expect(personalAfter.filePath).toBe('/Rivolo')
   // The request is used once.
-  expect(await finishOneDriveSetup(personalId, 'hero-state')).toBe(false)
+  expect(await finishOneDriveSetup(personalId, 'hero-state')).toBeNull()
   expect(await planOneDriveSetup()).toBeNull()
 })
 
@@ -72,8 +78,10 @@ it('sets up only Personal when the deployment names no Team folder', async () =>
   expect(await planOneDriveSetup()).toEqual({ personalId, team: null })
 
   window.sessionStorage.setItem('rivolo.workspace.onedrive-setup', JSON.stringify({ personalId, team: null, oauthState: 'hero-state' }))
-  await getWorkspaceProviders(personalId).oneDriveState.updateOneDriveState({ connected: true, accountId: 'alice' })
-  expect(await finishOneDriveSetup(personalId, 'hero-state')).toBe(true)
+  const personalState = await getWorkspaceProviders(personalId).oneDriveState.updateOneDriveState({ connected: true, accountId: 'alice' })
+  expect(await finishOneDriveSetup(personalId, 'hero-state')).toEqual([
+    { role: 'personal', workspaceId: personalId, accountId: 'alice', targetGeneration: personalState.targetGeneration },
+  ])
   expect(await getWorkspaceProviders(teamId).sync.getActiveProviderId()).toBeNull()
 })
 
@@ -84,19 +92,21 @@ it('ignores a cancelled setup when a later sign-in from Settings completes', asy
   window.sessionStorage.setItem('rivolo.workspace.onedrive-setup', JSON.stringify({ ...await planOneDriveSetup(), oauthState: 'hero-state' }))
   await getWorkspaceProviders(personalId).oneDriveState.updateOneDriveState({ connected: true, accountId: 'alice' })
 
-  expect(await finishOneDriveSetup(personalId, 'settings-state')).toBe(false)
+  expect(await finishOneDriveSetup(personalId, 'settings-state')).toBeNull()
   expect(await getWorkspaceProviders(teamId).sync.getActiveProviderId()).toBeNull()
   expect(window.sessionStorage.getItem('rivolo.workspace.onedrive-setup')).toBeNull()
 })
 
-it('leaves Team alone when it signed in on its own while setup ran', async () => {
+it('leaves Team alone and excludes it from onboarding bindings when it signed in on its own while setup ran', async () => {
   vi.stubEnv('VITE_TEAM_ONEDRIVE_FOLDER', '/Team')
   const { planOneDriveSetup, finishOneDriveSetup, getWorkspaceProviders, personalId, teamId } = await load()
   window.sessionStorage.setItem('rivolo.workspace.onedrive-setup', JSON.stringify({ ...await planOneDriveSetup(), oauthState: 'hero-state' }))
-  await getWorkspaceProviders(personalId).oneDriveState.updateOneDriveState({ connected: true, accountId: 'alice' })
+  const personalState = await getWorkspaceProviders(personalId).oneDriveState.updateOneDriveState({ connected: true, accountId: 'alice' })
 
   // The server kept Team's own sign-in, so the exchange reports no copy for Team.
-  expect(await finishOneDriveSetup(personalId, 'hero-state', [])).toBe(true)
+  expect(await finishOneDriveSetup(personalId, 'hero-state', [])).toEqual([
+    { role: 'personal', workspaceId: personalId, accountId: 'alice', targetGeneration: personalState.targetGeneration },
+  ])
   expect(await getWorkspaceProviders(teamId).sync.getActiveProviderId()).toBeNull()
   expect((await getWorkspaceProviders(teamId).oneDriveState.getOneDriveState()).accountId).toBeNull()
 })
@@ -107,13 +117,18 @@ it('binds Personal with its own folder when the setup started from Team', async 
   window.sessionStorage.setItem('rivolo.workspace.onedrive-setup', JSON.stringify({ ...await planOneDriveSetup(), oauthState: 'team-state' }))
   const team = getWorkspaceProviders(teamId)
   await team.oneDriveState.updateOneDriveFilePath('/Team')
-  await team.oneDriveState.updateOneDriveState({ connected: true, accountId: 'alice', accountEmail: 'alice@contoso.com' })
+  const teamAfter = await team.oneDriveState.updateOneDriveState({ connected: true, accountId: 'alice', accountEmail: 'alice@contoso.com' })
   await team.sync.setActiveProviderId('onedrive')
 
-  expect(await finishOneDriveSetup(teamId, 'team-state', [personalId])).toBe(true)
+  const bound = await finishOneDriveSetup(teamId, 'team-state', [personalId])
   const personal = getWorkspaceProviders(personalId)
+  const personalAfter = await personal.oneDriveState.getOneDriveState()
+  expect(bound).toEqual([
+    { role: 'team', workspaceId: teamId, accountId: 'alice', targetGeneration: teamAfter.targetGeneration },
+    { role: 'personal', workspaceId: personalId, accountId: 'alice', targetGeneration: personalAfter.targetGeneration },
+  ])
   expect(await personal.sync.getActiveProviderId()).toBe('onedrive')
-  expect(await personal.oneDriveState.getOneDriveState()).toMatchObject({ connected: true, accountId: 'alice', filePath: '/Rivolo' })
+  expect(personalAfter).toMatchObject({ connected: true, accountId: 'alice', filePath: '/Rivolo' })
 })
 
 it('snapshots workspace generations and skips any secondary workspace that changed before or during exchange', async () => {
@@ -138,15 +153,17 @@ it('snapshots workspace generations and skips any secondary workspace that chang
   await team.oneDriveState.updateOneDriveFilePath('/CustomTeam')
   expect(await oneDriveSetupConnections(personalId, capturedState)).toEqual([])
 
-  // Even if alsoConnected still named Team, finishOneDriveSetup revalidates and skips it.
+  // Even if alsoConnected still named Team, finishOneDriveSetup revalidates and excludes it from bindings.
   await personal.oneDriveState.updateOneDriveState({ connected: true, accountId: 'alice' })
   const personalState = await personal.oneDriveState.getOneDriveState()
-  expect(await finishOneDriveSetup(personalId, capturedState, [teamId], personalState.targetGeneration)).toBe(true)
+  expect(await finishOneDriveSetup(personalId, capturedState, [teamId], personalState.targetGeneration)).toEqual([
+    { role: 'personal', workspaceId: personalId, accountId: 'alice', targetGeneration: personalState.targetGeneration },
+  ])
   expect(await team.sync.getActiveProviderId()).toBeNull()
   expect((await team.oneDriveState.getOneDriveState()).filePath).toBe('/CustomTeam')
 })
 
-it('refuses to bind secondary workspaces when the initiating workspace generation changed after sign-in', async () => {
+it('refuses to bind secondary workspaces or emit onboarding bindings when initiating generation changed after sign-in', async () => {
   vi.stubEnv('VITE_TEAM_ONEDRIVE_FOLDER', '/Team')
   const { planOneDriveSetup, finishOneDriveSetup, getWorkspaceProviders, personalId, teamId } = await load()
   const teamBefore = await getWorkspaceProviders(teamId).oneDriveState.getOneDriveState()
@@ -159,6 +176,6 @@ it('refuses to bind secondary workspaces when the initiating workspace generatio
   const afterSignIn = await personal.oneDriveState.updateOneDriveState({ connected: true, accountId: 'alice' })
   // Simulate an external change incrementing Personal's generation before finishOneDriveSetup runs.
   await personal.oneDriveState.updateOneDriveFilePath('/Other')
-  expect(await finishOneDriveSetup(personalId, 'gen-state', [teamId], afterSignIn.targetGeneration)).toBe(true)
+  expect(await finishOneDriveSetup(personalId, 'gen-state', [teamId], afterSignIn.targetGeneration)).toEqual([])
   expect(await getWorkspaceProviders(teamId).sync.getActiveProviderId()).toBeNull()
 })

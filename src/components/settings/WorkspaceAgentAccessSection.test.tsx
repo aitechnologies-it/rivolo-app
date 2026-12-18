@@ -63,7 +63,7 @@ const readyTeam: WorkspaceAgentCandidate = {
   dailyFolderId: '/drives/d/items/team',
   offlineReady: true,
   localDirty: false,
-  enableTarget: { provider: 'onedrive', folder: '/drives/d/items/team' },
+  enableTarget: { provider: 'onedrive', folder: '/drives/d/items/team', accountId: 'ms-team' },
   ready: true,
   notReadyReason: null,
 }
@@ -110,7 +110,7 @@ describe('WorkspaceAgentAccessSection', () => {
     vi.unstubAllGlobals()
   })
 
-  it('shows both synced notebooks and approves both in one step', async () => {
+  it('shows both synced notebooks checked by default and approves both in one step', async () => {
     render(
       <WorkspaceAgentAccessSection
         {...baseProps}
@@ -127,6 +127,67 @@ describe('WorkspaceAgentAccessSection', () => {
     expect(baseProps.onEnableSelected).toHaveBeenCalledExactlyOnceWith(['personal', 'team'])
   })
 
+  it('hides Retry when selection changes and resets unchecked overrides on enable or unready', async () => {
+    const failure = {
+      requestedRoles: ['personal', 'team'] as ('personal' | 'team')[],
+      role: 'team' as const,
+      provider: 'onedrive' as const,
+      message: 'OneDrive access expired.',
+      needsReconnect: true,
+    }
+    const disabledView = { state: 'disabled' as const, profile: null, connectionId: null, members: [] as [], message: null }
+    const { rerender } = render(
+      <WorkspaceAgentAccessSection
+        {...baseProps}
+        setupFailure={failure}
+        view={disabledView}
+      />,
+    )
+
+    // With both ready workspaces checked matching requestedRoles, Retry is visible.
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
+
+    // Unchecking Team hides Retry so a click cannot grant access to an unchecked workspace.
+    await userEvent.click(screen.getByLabelText('Include Team in Agent access'))
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+
+    // Re-checking Team restores Retry.
+    await userEvent.click(screen.getByLabelText('Include Team in Agent access'))
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
+
+    // Unchecking Personal then becoming unready resets that override once Personal is ready again.
+    await userEvent.click(screen.getByLabelText('Include Personal in Agent access'))
+    expect(screen.getByLabelText('Include Personal in Agent access')).not.toBeChecked()
+    rerender(
+      <WorkspaceAgentAccessSection
+        {...baseProps}
+        candidates={{ personal: { ...readyPersonal, ready: false }, team: readyTeam }}
+        view={disabledView}
+      />,
+    )
+    rerender(<WorkspaceAgentAccessSection {...baseProps} view={disabledView} />)
+    expect(screen.getByLabelText('Include Personal in Agent access')).toBeChecked()
+
+    // Switching to enabled clears unchecked overrides so a subsequent disable starts checked again.
+    await userEvent.click(screen.getByLabelText('Include Personal in Agent access'))
+    expect(screen.getByLabelText('Include Personal in Agent access')).not.toBeChecked()
+    rerender(
+      <WorkspaceAgentAccessSection
+        {...baseProps}
+        view={{
+          state: 'enabled',
+          mode: 'connection',
+          connectionId: 'conn-1',
+          profile: personalProfile,
+          members: [{ role: 'personal', profile: personalProfile }],
+          message: null,
+        }}
+      />,
+    )
+    rerender(<WorkspaceAgentAccessSection {...baseProps} view={disabledView} />)
+    expect(screen.getByLabelText('Include Personal in Agent access')).toBeChecked()
+  })
+
   it('enables Team alone when Personal is kept on the device only', async () => {
     render(
       <WorkspaceAgentAccessSection
@@ -137,6 +198,7 @@ describe('WorkspaceAgentAccessSection', () => {
     )
 
     expect(screen.getByLabelText('Include Personal in Agent access')).toBeDisabled()
+    expect(screen.getByLabelText('Include Team in Agent access')).toBeChecked()
     expect(screen.getByText(/Kept on this device only/)).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Connect Personal' }))
     expect(baseProps.onOpenWorkspaceSync).toHaveBeenCalledExactlyOnceWith('personal')

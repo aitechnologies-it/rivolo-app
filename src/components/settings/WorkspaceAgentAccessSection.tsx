@@ -86,6 +86,18 @@ export default function WorkspaceAgentAccessSection({
   const headingId = useId()
   const [copyStatus, setCopyStatus] = useState<string | null>(null)
   const [overrides, setOverrides] = useState<Partial<Record<AgentAccessWorkspaceRole, boolean>>>({})
+  const [previousViewState, setPreviousViewState] = useState(view.state)
+  if (view.state !== previousViewState) {
+    setPreviousViewState(view.state)
+    if (view.state === 'enabled' && Object.keys(overrides).length) setOverrides({})
+  }
+  if (candidates && ROLES.some((role) => overrides[role] !== undefined && !candidates[role].ready)) {
+    const nextOverrides: Partial<Record<AgentAccessWorkspaceRole, boolean>> = {}
+    for (const role of ROLES) {
+      if (overrides[role] !== undefined && candidates[role].ready) nextOverrides[role] = overrides[role]
+    }
+    setOverrides(nextOverrides)
+  }
 
   const activeMembersByRole = useMemo(() => {
     const map: Partial<Record<AgentAccessWorkspaceRole, AgentAccessMember>> = {}
@@ -115,9 +127,14 @@ export default function WorkspaceAgentAccessSection({
   })
   const hasAddableWorkspace = enabledRoles.length > 0 &&
     ROLES.some((role) => !activeMembersByRole[role] && candidates?.[role].ready)
-  const canRetry = setupFailure &&
-    setupFailure.requestedRoles.every((role) => candidates?.[role].ready) &&
-    enabledRoles.every((role) => setupFailure.requestedRoles.includes(role))
+  const sameRoles = (left: readonly AgentAccessWorkspaceRole[], right: readonly AgentAccessWorkspaceRole[]) =>
+    left.length === right.length && left.every((role) => right.includes(role))
+  const canRetry = Boolean(
+    setupFailure &&
+      setupFailure.requestedRoles.every((role) => candidates?.[role].ready) &&
+      enabledRoles.every((role) => setupFailure.requestedRoles.includes(role)) &&
+      (!selectingInitialRoles || sameRoles(selectedRoles, setupFailure.requestedRoles)),
+  )
 
   const badgeLabel =
     view.state === 'loading'
@@ -378,7 +395,7 @@ export default function WorkspaceAgentAccessSection({
             </p>
           )}
           <div className="flex flex-wrap gap-2 pt-1">
-            {canRetry && (
+            {showSelectionControls && canRetry && (
               <button
                 type="button"
                 className={`${buttonSecondary} min-h-11`}

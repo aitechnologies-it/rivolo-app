@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   alsoConnect: [] as string[],
   completeOneDriveAuth: vi.fn(),
   setActiveProviderId: vi.fn(),
-  finishOneDriveSetup: vi.fn(async () => false),
+  finishOneDriveSetup: vi.fn(async () => null as unknown[] | null),
   discardOneDriveSetup: vi.fn(),
   requestOnboardingAgentAccess: vi.fn(),
   loadOneDriveState: vi.fn(async () => undefined),
@@ -82,7 +82,7 @@ describe('OneDriveCallback activation guards', () => {
     mocks.alsoConnect = []
     mocks.completeOneDriveAuth.mockReset()
     mocks.setActiveProviderId.mockReset().mockImplementation(async (provider) => { mocks.activeProvider = provider })
-    mocks.finishOneDriveSetup.mockReset().mockResolvedValue(false)
+    mocks.finishOneDriveSetup.mockReset().mockResolvedValue(null)
     mocks.discardOneDriveSetup.mockReset()
     mocks.requestOnboardingAgentAccess.mockReset()
     mocks.loadOneDriveState.mockReset().mockResolvedValue(undefined)
