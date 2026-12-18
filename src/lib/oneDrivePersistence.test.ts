@@ -163,4 +163,37 @@ describe('OneDrive with durable note persistence', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('bounds the daily outbox to MAX_QUEUED_EVENTS and keeps replaced entries when an older send acknowledges', async () => {
+    await connect()
+    const daily = await import('./dailySyncState')
+    for (let i = 1; i <= daily.MAX_QUEUED_EVENTS; i++) {
+      await daily.queueDailyEvent(target, {
+        type: 'day-changed',
+        dayId: `2026-01-${String((i % 28) + 1).padStart(2, '0')}`,
+        item: `/drives/owner/items/day-${i}`,
+        revision: `v-${i}`,
+      })
+    }
+    expect(await daily.readDailyOutbox(target)).toHaveLength(daily.MAX_QUEUED_EVENTS)
+
+    // Queuing one more collapses the outbox into a single inventory-invalidated entry.
+    await daily.queueDailyEvent(target, {
+      type: 'day-changed', dayId: '2026-02-01', item: '/drives/owner/items/day-overflow', revision: 'v-overflow',
+    })
+    const collapsed = await daily.readDailyOutbox(target)
+    expect(collapsed).toHaveLength(1)
+    expect(collapsed[0].item).toBe('inventory')
+    expect(collapsed[0].entry.event.type).toBe('inventory-invalidated')
+
+    // Another queued event replaces the inventory entry with a fresh revision so
+    // acknowledging the older in-flight snapshot does not delete the newer one.
+    await daily.queueDailyEvent(target, {
+      type: 'day-changed', dayId: '2026-02-02', item: '/drives/owner/items/day-next', revision: 'v-next',
+    })
+    await daily.acknowledgeDailyEvent(collapsed[0].entry.context, collapsed[0].item, collapsed[0].value)
+    const remaining = await daily.readDailyOutbox(target)
+    expect(remaining).toHaveLength(1)
+    expect(remaining[0].value).not.toBe(collapsed[0].value)
+  })
 })

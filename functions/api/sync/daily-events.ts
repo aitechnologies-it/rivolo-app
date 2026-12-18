@@ -1,7 +1,7 @@
 import { decryptToken, encryptToken, jsonResponse, validateMutationRequest } from '../../_lib/tokenCookie'
 import { dropboxAllowedOrigins, type DropboxOAuthEnv } from '../../_lib/dropboxOAuth'
 import { googleAllowedOrigins, type GoogleOAuthEnv } from '../../_lib/googleOAuth'
-import { roomName, validDay } from '../../_lib/oneDriveNotebook'
+import { dayPath, missingDayRevision, missingLegacyRevision, roomName, validDay } from '../../_lib/oneDriveNotebook'
 import { relayFetch } from '../../_lib/oneDriveRelay'
 
 type Env = DropboxOAuthEnv & GoogleOAuthEnv & { ONEDRIVE_EVENTS?: DurableObjectNamespace }
@@ -9,7 +9,9 @@ type Provider = 'dropbox' | 'google-drive'
 type EventRequest = {
   provider?: unknown
   folder?: unknown
+  dayId?: unknown
   item?: unknown
+  deleted?: unknown
   action?: unknown
   sender?: unknown
   revision?: unknown
@@ -24,27 +26,32 @@ type DriveEntry = {
   trashed?: boolean
   appProperties?: Record<string, string>
 }
+class RejectedEvent extends Error {}
+
 const validProvider = (value: unknown): value is Provider => value === 'dropbox' || value === 'google-drive'
 const validRef = (value: unknown, provider: Provider): value is string =>
   typeof value === 'string' && value.length <= 512 &&
   (provider === 'dropbox' ? /^id:[a-zA-Z0-9_-]+$/.test(value) : /^[a-zA-Z0-9_-]+$/.test(value))
 const validSender = (value: unknown): value is string => typeof value === 'string' && /^[a-zA-Z0-9-]{1,64}$/.test(value)
+const validRevision = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 512
 const origins = (env: Env, provider: Provider) => provider === 'dropbox' ? dropboxAllowedOrigins(env) : googleAllowedOrigins(env)
 const secret = (env: Env, provider: Provider) =>
   provider === 'dropbox' ? env.DROPBOX_TOKEN_ENCRYPTION_KEY : env.GOOGLE_TOKEN_ENCRYPTION_KEY
 const ticketKey = (env: Env, provider: Provider) => `rivolo-daily-event-v1:${provider}:${secret(env, provider)}`
-const verified = async <T>(promise: Promise<Response>) => {
+const readOptional = async <T>(promise: Promise<Response>): Promise<T | null> => {
   const response = await promise
-  if (!response.ok) throw response
-  return await response.json() as T
+  if (response.ok) return await response.json() as T
+  if (response.status === 404) return null
+  if (response.status === 409 && (await response.clone().text()).includes('not_found')) return null
+  throw response
 }
-const dropboxMetadata = (ref: string, authorization: string) => verified<DropboxEntry>(fetch(
+const dropboxMetadata = (ref: string, authorization: string) => readOptional<DropboxEntry>(fetch(
   'https://api.dropboxapi.com/2/files/get_metadata', {
     method: 'POST', headers: { Authorization: authorization, 'Content-Type': 'application/json' },
     body: JSON.stringify({ path: ref }),
   },
 ))
-const driveMetadata = (ref: string, authorization: string) => verified<DriveEntry>(fetch(
+const driveMetadata = (ref: string, authorization: string) => readOptional<DriveEntry>(fetch(
   `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(ref)}?fields=id,name,mimeType,parents,headRevisionId,trashed,appProperties`,
   { headers: { Authorization: authorization } },
 ))
@@ -52,25 +59,41 @@ type FileNotice = { dayId: string; item: string; revision: string }
 const resolveFolder = async (provider: Provider, ref: string, authorization: string) => {
   if (provider === 'dropbox') {
     const folder = await dropboxMetadata(ref, authorization)
-    if (folder['.tag'] !== 'folder' || !folder.path_lower || !validRef(folder.id, provider)) throw new Response(null, { status: 403 })
-    const lookup = async (itemRef: string): Promise<FileNotice | null> => {
+    if (!folder) throw new Response(null, { status: 404 })
+    if (folder['.tag'] !== 'folder' || !folder.path_lower || !validRef(folder.id, provider)) throw new RejectedEvent()
+    const lookup = async (itemRef: string, dayId?: string): Promise<FileNotice | null> => {
+      if (dayId) {
+        const expectedPath = `${folder.path_lower}/${dayPath(dayId)}`
+        const item = await dropboxMetadata(expectedPath, authorization)
+        if (!item) return null
+        if (item['.tag'] !== 'file' || !item.id || !item.rev || item.path_lower !== expectedPath) return null
+        return { dayId, item: item.id, revision: item.rev }
+      }
       const item = await dropboxMetadata(itemRef, authorization)
-      const dayId = item.path_lower?.split('/').at(-1)?.replace(/\.md$/, '')
-      if (item['.tag'] !== 'file' || !validDay(dayId) || !item.rev || item.path_lower !==
-        `${folder.path_lower}/${dayId.slice(0, 4)}/${dayId.slice(5, 7)}/${dayId}.md`) return null
-      return { dayId, item: item.id, revision: item.rev }
+      if (!item) return null
+      const parsedDay = item.path_lower?.split('/').at(-1)?.replace(/\.md$/, '')
+      if (item['.tag'] !== 'file' || !validDay(parsedDay) || !item.rev || item.path_lower !==
+        `${folder.path_lower}/${dayPath(parsedDay)}`) throw new RejectedEvent()
+      return { dayId: parsedDay, item: item.id, revision: item.rev }
     }
     const sharedId = folder.sharing_info?.shared_folder_id ?? folder.shared_folder_id
     return { identity: sharedId ? `shared:${sharedId}` : folder.id, lookup }
   }
   const folder = await driveMetadata(ref, authorization)
-  if (folder.trashed || folder.mimeType !== 'application/vnd.google-apps.folder' || !folder.appProperties?.rivoloDailySource ||
-      !validRef(folder.id, provider)) throw new Response(null, { status: 403 })
-  const lookup = async (itemRef: string): Promise<FileNotice | null> => {
+  if (!folder || folder.trashed) throw new Response(null, { status: 404 })
+  if (folder.mimeType !== 'application/vnd.google-apps.folder' || !folder.appProperties?.rivoloDailySource ||
+      !validRef(folder.id, provider)) throw new RejectedEvent()
+  const lookup = async (itemRef: string, requestedDayId?: string): Promise<FileNotice | null> => {
     const file = await driveMetadata(itemRef, authorization)
-    const dayId = file.appProperties?.rivoloDay
-    if (!validDay(dayId) || file.name !== `${dayId}.md` || file.trashed || !file.headRevisionId ||
-        !file.parents?.includes(folder.id) || file.appProperties?.rivoloNotebook !== folder.id) return null
+    // Google Drive deletes by setting trashed: true (HTTP 200). Treat missing
+    // or trashed files as cloud absence, not invalid membership.
+    if (!file || file.trashed) return null
+    const fileDay = file.appProperties?.rivoloDay
+    const dayId = requestedDayId ?? fileDay
+    if (!validDay(dayId) || fileDay !== dayId || file.name !== `${dayId}.md` || !file.headRevisionId ||
+        !file.parents?.includes(folder.id) || file.appProperties?.rivoloNotebook !== folder.id) {
+      throw new RejectedEvent()
+    }
     return { dayId, item: file.id, revision: file.headRevisionId }
   }
   return { identity: folder.id, lookup }
@@ -103,16 +126,45 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return await publish({ type: 'inventory-invalidated', revision: body.revision, sender: body.sender })
     }
     if (!validRef(body.item, provider)) return jsonResponse({ message: 'A notebook day file is required.' }, 400)
-    let file
-    try { file = await notebook.lookup(body.item) } catch (error) {
-      if (!(error instanceof Response) || ![404, 409].includes(error.status)) throw error
-      return await publish({ type: 'inventory-invalidated', revision: `missing:${body.item}`, sender: '' })
+    const requestedDay = validDay(body.dayId) && validRevision(body.revision) ? body.dayId : undefined
+    const file = await notebook.lookup(body.item, requestedDay)
+    if (file) {
+      const contradicted = body.deleted === true
+      return await publish({
+        type: 'day-changed',
+        ...file,
+        sender: contradicted || body.revision !== file.revision ? '' : body.sender,
+        ...(contradicted ? { force: true } : {}),
+      })
     }
-    if (!file) return jsonResponse({ message: 'This file is outside the daily notebook.' }, 403)
-    return await publish({ type: 'day-changed', ...file, sender: body.revision === file.revision ? body.sender : '' })
+    if (requestedDay && validRevision(body.revision)) {
+      return await publish({
+        type: 'day-changed',
+        dayId: requestedDay,
+        revision: await missingDayRevision(requestedDay, body.item, body.revision),
+        sender: body.deleted === true ? body.sender : '',
+      })
+    }
+    // Cached publisher omitting dayId: announce inventory invalidation with a
+    // hashed revision instead of echoing unverified item IDs.
+    return await publish({
+      type: 'inventory-invalidated',
+      revision: await missingLegacyRevision(body.item),
+      sender: '',
+    })
   } catch (error) {
-    const status = error instanceof Response ? error.status : 503
-    return jsonResponse({ message: 'Could not verify access to the daily notebook.' }, [401, 403, 404, 409, 429].includes(status) ? status : 503)
+    if (error instanceof RejectedEvent) {
+      return jsonResponse({ message: 'This file is outside the daily notebook.' }, 403)
+    }
+    const response = error instanceof Response ? error : null
+    if (response?.status === 503 && response.headers.get('Content-Type')?.includes('application/json')) return response
+    const status = response ? response.status : 503
+    const retryAfter = response?.headers.get('Retry-After')
+    return jsonResponse(
+      { message: 'Could not verify access to the daily notebook.' },
+      [401, 403, 404, 409, 429].includes(status) ? status : 503,
+      retryAfter ? { 'Retry-After': retryAfter } : {},
+    )
   }
 }
 

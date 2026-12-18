@@ -229,8 +229,11 @@ export const createDailySync = <File extends DailyRemoteFile>(
           }
           uploaded = true
         }
+        // Also announced when the file is already gone: an earlier deletion may
+        // have reached the cloud without its reply reaching this device.
+        const removed = remote ? remote.ref : stored.deleted ? null : stored.item
         await checkpoint(target, { ...stored, item: remote ? remote.ref : stored.item, eTag: null, baseline: null, uploadedHash: null, localRevision: change.revision, deleted: true },
-          uploaded ? { type: 'inventory-invalidated', revision: crypto.randomUUID() } : undefined)
+          removed ? { type: 'day-changed', dayId: id, item: removed, revision: crypto.randomUUID(), deleted: true } : undefined)
         return { uploaded, applied }
       }
       if (!remote) {
@@ -359,7 +362,10 @@ export const createDailySync = <File extends DailyRemoteFile>(
         applied = true
       }
       await checkpoint(target, { ...stored, item: remote ? remote.ref : stored.item, eTag: remote?.revision ?? stored.eTag,
-        baseline: merged, uploadedHash: await hashSyncContent(merged), localRevision: appliedRevision, deleted: false })
+        baseline: merged, uploadedHash: await hashSyncContent(merged), localRevision: appliedRevision, deleted: false },
+      // This device's own upload, found in the cloud after its reply was lost.
+      remote && stored.pending && (recoveredUpload || stored.pending.applied)
+        ? { type: 'day-changed', dayId: id, item: remote.ref, revision: remote.revision } : undefined)
       return { uploaded, applied }
     }
     throw new Error(`${label} ${id}: other writers are still updating this day. Sync will retry.`)

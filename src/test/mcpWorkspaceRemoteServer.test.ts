@@ -774,4 +774,72 @@ describe('Remote MCP two-workspace routing', () => {
     expect(result.body.result?.isError).toBe(true)
     expect(result.body.result?.content?.[0]?.text).toContain('notebook folder is missing')
   })
+
+  it('publishes hosted OneDrive MCP updates to the same lowercased room as Pages daily-events for mixed-case folders', async () => {
+    const { onRequestPost: dailyEventsPost } = await import('../../functions/api/onedrive/daily-events')
+    const db = new SqliteD1()
+    const mcpRoomIds: string[] = []
+    const pagesRoomIds: string[] = []
+    const env = {
+      ...createEnv(db),
+      ONEDRIVE_EVENTS: {
+        idFromName: (name: string) => { mcpRoomIds.push(name); return name },
+        get: () => ({ fetch: vi.fn(async () => new Response(null, { status: 204 })) }),
+      } as unknown as DurableObjectNamespace,
+    }
+    const profiles = new ProviderProfileRepository(env.MCP_DB, ENCRYPTION_SECRET)
+    const connections = new McpConnectionRepository(env.MCP_DB, ENCRYPTION_SECRET)
+    const tokens = new McpPersonalTokenRepository(env.MCP_DB)
+    const mixed = createNamespacedGraph('Drive-Mixed', 'Folder-Mixed')
+    const personalProfile = await profiles.createOrUpdate({
+      provider: 'onedrive', providerAccountId: 'ms-mixed', providerEmail: 'm@aitechnologies.it', providerName: 'Mixed',
+      target: { folder: mixed.folder, folderName: 'Mixed Folder' }, timeZone: 'UTC', refreshToken: 'ms-mixed-p',
+    })
+    const conn = await connections.createConnection([
+      { role: 'personal', profileId: personalProfile.profileId },
+    ])
+    const { token } = await tokens.createForConnection(conn.connectionId, 'Mixed PAT')
+    const router: typeof fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === 'https://login.microsoftonline.com/common/oauth2/v2.0/token') {
+        return Response.json({ access_token: 'p-access', refresh_token: 'ms-mixed-p', expires_in: 3600 })
+      }
+      if (mixed.matches(url)) return mixed.handle(input, init)
+      throw new Error(`Unexpected fetch: ${url}`)
+    })
+    const written = await mcpCall(
+      env,
+      token,
+      'tools/call',
+      { name: 'add_to_day', arguments: { workspace: 'personal', day_id: '2026-10-10', content_md: 'Agent note', operation_id: 'op-mixed-1' } },
+      router,
+    )
+    expect(written.body.result?.isError).toBeUndefined()
+    expect(mcpRoomIds).toHaveLength(1)
+
+    // Subscribe through Pages daily-events with differently-cased Graph IDs and verify exact room parity.
+    vi.stubGlobal('fetch', async () => Response.json({
+      id: 'FOLDER-MIXED', name: 'Mixed Folder', eTag: 'v1', folder: {}, parentReference: { driveId: 'DRIVE-MIXED', id: 'root' },
+    }))
+    try {
+      const sub = await dailyEventsPost({
+        env: {
+          ONEDRIVE_TOKEN_ENCRYPTION_KEY: 'pages-key',
+          ONEDRIVE_EVENTS: {
+            idFromName: (name: string) => { pagesRoomIds.push(name); return name },
+            get: () => ({ fetch: vi.fn(async () => new Response(null, { status: 204 })) }),
+          },
+        },
+        request: new Request('https://rivolo.test/api/onedrive/daily-events', {
+          method: 'POST',
+          headers: { Origin: 'https://rivolo.test', 'X-Requested-With': 'XmlHttpRequest', Authorization: 'Bearer token' },
+          body: JSON.stringify({ folder: '/drives/DRIVE-MIXED/items/FOLDER-MIXED', action: 'subscribe', sender: 'browser-1' }),
+        }),
+      } as never) as Response
+      expect(sub.status).toBe(200)
+      expect(pagesRoomIds).toEqual(mcpRoomIds)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
