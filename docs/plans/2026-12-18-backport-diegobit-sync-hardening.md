@@ -287,3 +287,19 @@ Recommended sequence (all PRs target `dev` first, then promote `dev` → `main` 
 1. **First-run AIT onboarding consent (PR 4a):** **Confirmed — one-click for established, unchanged workspaces.** Preserve AIT's one-click first-run onboarding strictly for workspaces confirmed bound and unchanged by that sign-in (with pre-commit revalidation, skipped-`alsoConnect` exclusion, and rejection of legacy role-only records).
 2. **OneDrive overdue-event full-check promotion (PR 3):** **Confirmed.** Keep OneDrive free of idle interval polling (per `README.md:192`), and promote an overdue `remote-event`/`queued` pass to a full check once `AUTO_SYNC_INTERVAL_MS` has elapsed.
 3. **Dropbox & Google Drive hosted MCP commit guards (PR 4b scope):** **Confirmed — OneDrive-only in PR 4b.** Keep PR 4b's final write authorization guard OneDrive-only (matching `diegobit` `387361a`) and track Dropbox/Google Drive hosted commit guards separately.
+
+---
+
+## 6. Delivery Status
+
+All six PRs merged into `dev` and promoted to production:
+
+- `dev`: PRs #95–#100 merged (`116c41a`).
+- `main`: [PR #101](https://github.com/aitechnologies-it/rivolo-app/pull/101) merged (`3b0d3c6`); post-merge CI run `50335975674` passed.
+- Deployed in rollout order (Worker before Pages + MCP Worker):
+  - `dev`: `rivolo-onedrive-events-dev` (`92b0ef3f-4717-401c-9159-2994f9826692`), `rivolo-mcp-dev` (`44e66c80-706a-4975-8bbd-9800828d69a1`), Pages `e7a414de-a936-4037-9637-b354e10f24d7`.
+  - production: `rivolo-onedrive-events` (`e43e2a74-c6bd-48d4-a43d-31c1e0b4665b`), `rivolo-mcp` (`c4aa173a-df5f-42c4-a6bd-e82fc6e84d88`), Pages `42fdb49e-1ffe-4e15-8733-24113c2e8906` for `3b0d3c6`.
+  - D1: 0 pending migrations on `rivolo-mcp-dev` and `rivolo-mcp`.
+- Verification: `npm test` (133 files / 1,297 tests), `test:mcp-runtime`, `test:events-runtime`, `lint`, `build`, `mcp:worker:build`, and `test:e2e:built` (73 passed, 2 skipped).
+
+Manual checks not yet run: physical iOS Safari and installed PWA flows, live Microsoft personal/business, Dropbox and Google Drive accounts, and OneDrive mixed-case folder reconnection catch-up. Follow-ups tracked separately: Dropbox/Google Drive hosted MCP write-authorization guards and OAuth generation counters.
