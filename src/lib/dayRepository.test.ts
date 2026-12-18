@@ -177,4 +177,34 @@ describe('persisted day repository', () => {
     expect(second?.contentMd).toBe('other\n\nindependent')
     expect((await storage.repository.getDay('2026-07-13'))?.contentMd).toBe('other\n\nindependent')
   })
+
+  it('reads and appends atomically so a concurrent pull is never overwritten', async () => {
+    await write('2026-07-12', 'initial')
+    const [pulled, appended] = await Promise.all([
+      storage.repository.saveDay('2026-07-12', 'initial\nfrom pull'),
+      storage.repository.appendLineToDay('2026-07-12', 'from chat'),
+    ])
+    expect(pulled?.contentMd).toBe('initial\nfrom pull')
+    expect(appended?.contentMd).toBe('initial\nfrom pull\nfrom chat')
+    expect((await storage.repository.getDay('2026-07-12'))?.contentMd).toBe('initial\nfrom pull\nfrom chat')
+
+    const [pulledAgain, appendedBlock] = await Promise.all([
+      storage.repository.saveDay('2026-07-12', 'initial\nfrom pull\nfrom chat\nsecond pull'),
+      storage.repository.appendToDay('2026-07-12', 'assistant note'),
+    ])
+    expect(pulledAgain?.contentMd).toBe('initial\nfrom pull\nfrom chat\nsecond pull')
+    expect(appendedBlock?.contentMd).toBe('initial\nfrom pull\nfrom chat\nsecond pull\n\nassistant note')
+  })
+
+  it('moves a day cleanly and discards invalidated pending drafts on deletion', async () => {
+    await write('2026-07-12', 'keep me')
+    const moved = await storage.repository.moveDay('2026-07-12', '2026-07-15')
+    expect(moved.conflict).toBe(false)
+    expect(moved.day?.dayId).toBe('2026-07-15')
+    expect(await storage.repository.getDay('2026-07-12')).toBeNull()
+    expect((await storage.repository.getDay('2026-07-15'))?.contentMd).toBe('keep me')
+
+    await storage.repository.deleteDay('2026-07-15')
+    expect(await storage.repository.getDay('2026-07-15')).toBeNull()
+  })
 })

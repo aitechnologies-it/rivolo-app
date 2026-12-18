@@ -23,7 +23,7 @@ vi.mock('./db', () => ({
   },
   getDatabase: async () => dbMock.db!,
   registerDayDraftRecoveryHandler: () => {}, markNewDayForRecovery: () => {},
-  getPendingDayDraft: () => null, getPendingDayDraftIds: () => [],
+  getPendingDayDraft: () => null, refreshPendingDayDraft: () => {}, getPendingDayDraftIds: () => [],
   getCommittedDayDraftGeneration: () => 0, isDayDraftGenerationStale: () => false,
   acknowledgePendingDayDraft: () => {},
   // In the app this serializes the whole SQLite database into IndexedDB.

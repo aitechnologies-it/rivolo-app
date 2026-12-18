@@ -25,7 +25,7 @@ vi.mock('./db', () => ({
   // Editor drafts are tracked by pendingEditorSaves in these tests; the
   // database-level draft queue stays empty.
   registerDayDraftRecoveryHandler: () => {}, markNewDayForRecovery: () => {},
-  getPendingDayDraft: () => null, getPendingDayDraftIds: () => [],
+  getPendingDayDraft: () => null, refreshPendingDayDraft: () => {}, getPendingDayDraftIds: () => [],
   getCommittedDayDraftGeneration: () => 0, isDayDraftGenerationStale: () => false,
   acknowledgePendingDayDraft: () => {},
 }))
