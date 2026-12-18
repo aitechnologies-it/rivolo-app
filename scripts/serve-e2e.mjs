@@ -141,6 +141,9 @@ const providerFetch = async (input, init) => {
     if (request.method === 'PUT' && address.endsWith('/content')) {
       const target = address.slice(0, -'/content'.length).replace(/:$/, '')
       const current = lookupOneDrivePath(target)
+      if (current && request.headers.get('If-None-Match') === '*') return new Response(null, { status: 409 })
+      if (current && request.headers.get('If-Match') && request.headers.get('If-Match') !== current.eTag) return new Response(null, { status: 412 })
+      if (!current && request.headers.has('If-Match')) return new Response(null, { status: 404 })
       const name = current?.name ?? decodeURIComponent(target.split(':/')[1])
       const parent = current?.parentReference?.id ?? lookupOneDrivePath(target.split(':/')[0])?.id
       const fileId = current?.id ?? `${parent}-${name}`
@@ -163,6 +166,10 @@ const providerFetch = async (input, init) => {
       const session = uploadUrl ? oneDriveSessions.get(uploadUrl) : null
       if (!session) return new Response(null, { status: 404 })
       const current = lookupOneDrivePath(address)
+      if (current && (request.headers.get('If-None-Match') === '*' || (request.headers.get('If-Match') && current.eTag !== request.headers.get('If-Match')))) {
+        return new Response(null, { status: 412 })
+      }
+      if (!current && request.headers.has('If-Match')) return new Response(null, { status: 404 })
       const name = current?.name ?? session.name ?? decodeURIComponent(address.split(':/')[1] ?? '').replace(/:$/, '')
       const parent = current?.parentReference?.id ?? lookupOneDrivePath(address.split(':/')[0])?.id
       const fileId = current?.id ?? `${parent}-${name}`
@@ -179,6 +186,14 @@ const providerFetch = async (input, init) => {
       oneDriveTexts.set(fileId, session.text)
       oneDriveSessions.delete(uploadUrl)
       return Response.json(updated)
+    }
+    if (request.method === 'DELETE') {
+      const item = lookupOneDrivePath(address)
+      if (!item) return new Response(null, { status: 404 })
+      if (request.headers.get('If-Match') && request.headers.get('If-Match') !== item.eTag) return new Response(null, { status: 412 })
+      oneDriveItems.delete(`/drives/fixture-drive/items/${item.id}`)
+      oneDriveTexts.delete(item.id)
+      return new Response(null, { status: 204 })
     }
     if (request.method === 'GET' && address.endsWith('/content')) {
       const item = lookupOneDrivePath(address.slice(0, -'/content'.length).replace(/:$/, ''))
@@ -264,6 +279,9 @@ const send = async (response, res) => {
 const handle = async (req, res, next) => {
   const url = new URL(req.url, origin)
   if (!url.pathname.startsWith('/api/') && !url.pathname.startsWith('/__fixtures/') && url.pathname !== '/mcp') return next()
+  // Playwright's API client can reuse an idle socket just as the server closes
+  // it during a long UI step. Tell HTTP/1 clients to reconnect on the next call.
+  if (req.httpVersionMajor === 1) res.shouldKeepAlive = false
   try {
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)

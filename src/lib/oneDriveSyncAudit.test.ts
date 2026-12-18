@@ -23,7 +23,7 @@ vi.mock('./db', () => ({
   },
   getDatabase: async () => dbMock.db!,
   registerDayDraftRecoveryHandler: () => {}, markNewDayForRecovery: () => {},
-  getPendingDayDraft: () => null, getPendingDayDraftIds: () => [],
+  getPendingDayDraft: () => null, refreshPendingDayDraft: () => {}, getPendingDayDraftIds: () => [],
   getCommittedDayDraftGeneration: () => 0, isDayDraftGenerationStale: () => false,
   acknowledgePendingDayDraft: () => {},
   // In the app this serializes the whole SQLite database into IndexedDB.
@@ -52,6 +52,7 @@ beforeEach(async () => {
   ensureDatabaseSchema(dbMock.db)
   graph = createGraphFixture()
   vi.stubGlobal('fetch', graph.fetch)
+  await (await import('./syncState')).updateSyncState({ activeProvider: 'onedrive' })
   await (await import('./oneDriveState')).updateOneDriveState({ connected: true, accountId: 'alice', accountName: 'Alice', filePath: '/Rivolo', folderId: graph.folder, folderAncestors: [], migrationStatus: 'complete' })
 })
 afterEach(() => { dbMock.db?.close(); vi.unstubAllGlobals() })
@@ -85,7 +86,7 @@ describe('data-affecting defects', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const response = await graph.fetch(input, init)
       // The commit reaches OneDrive; the connection drops before the reply.
-      if (drop && String(input).startsWith('https://graph.microsoft.com') && init?.method === 'PUT') { drop = false; throw new TypeError('Failed to fetch') }
+      if (drop && String(input).endsWith(`/file-${id}`) && init?.method === 'PUT') { drop = false; throw new TypeError('Failed to fetch') }
       return response
     }))
     await expect((await sync()).pushToOneDrive()).rejects.toThrow()
@@ -171,20 +172,23 @@ describe('request and write budgets', () => {
     expect(graphCalls().filter((call) => /:\/(2026|10)$/.test(call))).toEqual([])
   })
 
-  it('measures one edit of an existing day: 4 Graph requests, 2 upload requests and 2 full database saves', async () => {
+  it('measures one steady-state edit of an existing day: 3 Graph requests, 2 upload requests and 3 full database saves', async () => {
     await baseline(doc('Before'))
+    // First upload verifies the drive's conditional commit support once per session.
+    await (await days()).saveDay(id, 'Warmup')
+    await (await sync()).pushToOneDrive()
     await (await days()).saveDay(id, 'After')
     graph.fetch.mockClear()
     dbMock.persists = 0
     await (await sync()).pushToOneDrive()
     expect(graphCalls()).toEqual([
       'GET /drives/drive/items/notebook:/2026/10/2026-10-01.md',
-      'GET /drives/drive?$select=driveType',
       'POST /drives/drive/items/file-2026-10-01/createUploadSession',
       'PUT /drives/drive/items/file-2026-10-01',
     ])
     expect(graph.fetch.mock.calls.filter(([url]) => String(url).startsWith('https://upload.test')).map(([, init]) => init?.method)).toEqual(['PUT', 'DELETE'])
-    expect(dbMock.persists).toBe(2)
+    // 1 durable pending checkpoint before upload + 1 upload checkpoint + 1 summary save.
+    expect(dbMock.persists).toBe(3)
   })
 
   it('lists a compact month once for a burst and keeps single notices on direct paths', async () => {
@@ -194,20 +198,22 @@ describe('request and write budgets', () => {
     await pullFromOneDrive()
     graph.fetch.mockClear()
     await pullFromOneDrive({ dayIds })
-    expect(graphCalls()).toHaveLength(3)
+    // 1 assertNotebookFolder + root/year/month listings.
+    expect(graphCalls()).toHaveLength(4)
     graph.fetch.mockClear()
     await pullFromOneDrive({ dayIds: [id] })
     expect(graphCalls()).toEqual(['GET /drives/drive/items/notebook:/2026/10/2026-10-01.md'])
   })
 
-  it('measures an unchanged three-year notebook: 40 Graph requests per full check, month listings in parallel', async () => {
+  it('measures an unchanged three-year notebook: 41 Graph requests per full check, month listings in parallel', async () => {
     for (const year of ['2024', '2025', '2026']) for (let month = 1; month <= 12; month++) {
       const day = `${year}-${String(month).padStart(2, '0')}-01`
       await baseline(doc('Note', day), day)
     }
     graph.fetch.mockClear()
     expect(await (await sync()).pullFromOneDrive()).toEqual({ status: 'noop' })
-    expect(graphCalls()).toHaveLength(1 + 3 + 36)
+    // 1 assertNotebookFolder + 1 root children + 3 year folders + 36 month folders.
+    expect(graphCalls()).toHaveLength(2 + 3 + 36)
     graph.fetch.mockClear()
     const dayIds = Array.from({ length: 30 }, (_, i) => new Date(Date.UTC(2024, i, 1)).toISOString().slice(0, 10))
     await (await sync()).pullFromOneDrive({ dayIds })

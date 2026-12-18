@@ -6,7 +6,10 @@ import { registerPendingEditorSaves } from '../../lib/pendingEditorSaves'
 const coordinator = vi.hoisted(() => ({
   getTabSyncBlockReason: vi.fn(),
 }))
-const events = vi.hoisted(() => ({ startDailyOneDriveEvents: vi.fn<(target: unknown, onChanged: (event?: { type: string; dayId: string; item: string; revision: string }) => void, onError: (message: string) => void) => () => void>(() => vi.fn()) }))
+const events = vi.hoisted(() => ({
+  startDailyOneDriveEvents: vi.fn<(target: unknown, onChanged: (event?: { type: string; dayId: string; item?: string; revision: string }) => void, onError: (message: string) => void) => () => void>(() => vi.fn()),
+  startDropboxDailyEvents: vi.fn<(target: unknown, onChanged: (event?: { type: string; dayId: string; item?: string; revision: string }) => void, onError: (message: string) => void) => () => void>(() => vi.fn()),
+}))
 vi.mock('../../lib/oneDriveState', () => ({ getOneDriveState: async () => ({ folderId: '/drives/owner/items/notebook', accountId: 'alice', targetGeneration: 1 }) }))
 vi.mock('../../lib/oneDriveDailyState', () => ({ targetFromState: () => ({ folder: '/drives/owner/items/notebook', account: 'alice', generation: 1 }) }))
 const providerState = vi.hoisted(() => ({ getActiveProviderStatus: vi.fn() }))
@@ -32,7 +35,14 @@ vi.mock('../../lib/workspaceRuntime', async () => {
   const state = { activeId: 'legacy', registry: null }
   return {
     useWorkspaceStore: Object.assign((selector: (state: { activeId: string }) => unknown) => selector(state), { getState: () => state }),
-    getWorkspaceProviders: () => ({ sync, oneDriveState, oneDriveEvents, dropbox: {}, googleDrive: {} }),
+    getWorkspaceProviders: () => ({
+      sync, oneDriveState, oneDriveEvents,
+      dropbox: {
+        getDropboxDailyTarget: async () => ({ provider: 'dropbox' as const, folder: 'id:dropbox-notebook', account: 'alice', generation: 1 }),
+        startDropboxDailyEvents: events.startDropboxDailyEvents,
+      },
+      googleDrive: {},
+    }),
     getWorkspaceStorage: () => ({ editor }),
     isActiveWorkspace: () => true,
     assertWorkspaceCanSync: async () => undefined,
@@ -405,5 +415,44 @@ describe('useAutoSync tab coordination', () => {
     })
 
     expect(syncActions.pullFromSyncAndRefresh).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps periodic Dropbox daily full checks scheduled despite continuous remote events and promotes overdue OneDrive events without idle polling', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-09-30T12:00:00Z'))
+
+    // 1. Dropbox daily: continuous remote events every 2 minutes do NOT starve the 3-minute full check.
+    const dropboxHook = renderHook(() => useAutoSync({
+      connected: true, targetName: '/Dropbox', notebookChannel: 'id:dropbox-notebook', localDirty: false, daily: true,
+    }, 'dropbox'))
+    await act(async () => Promise.resolve())
+    expect(syncActions.pullFromSyncAndRefresh).toHaveBeenLastCalledWith({ force: false })
+    const onDropboxEvent = events.startDropboxDailyEvents.mock.calls[0][1]
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(2 * 60_000) })
+    await act(async () => onDropboxEvent({ type: 'day-changed', dayId: '2026-09-30', item: 'id:d1', revision: 'r1' }))
+    expect(syncActions.pullFromSyncAndRefresh).toHaveBeenLastCalledWith({ force: false, dayIds: ['2026-09-30'] })
+
+    // At 3m total (only 1m after the remote event), the interval full check MUST still run.
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    expect(syncActions.pullFromSyncAndRefresh).toHaveBeenLastCalledWith({ force: false })
+    dropboxHook.unmount()
+
+    // 2. OneDrive: stays idle with no interval polling after 5 minutes, then promotes an overdue remote event to a full check.
+    syncActions.pullFromSyncAndRefresh.mockClear()
+    const oneDriveHook = renderHook(() => useAutoSync({
+      connected: true, targetName: '/Rivolo', notebookChannel: '/drives/owner/items/notebook', localDirty: false,
+    }, 'onedrive'))
+    await act(async () => Promise.resolve())
+    expect(syncActions.pullFromSyncAndRefresh).toHaveBeenCalledTimes(1)
+    const onOneDriveEvent = events.startDailyOneDriveEvents.mock.calls.at(-1)![1]
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000) })
+    expect(syncActions.pullFromSyncAndRefresh).toHaveBeenCalledTimes(1)
+
+    await act(async () => onOneDriveEvent({ type: 'day-changed', dayId: '2026-09-30', revision: 'missing:hash' }))
+    expect(syncActions.pullFromSyncAndRefresh).toHaveBeenCalledTimes(2)
+    expect(syncActions.pullFromSyncAndRefresh).toHaveBeenLastCalledWith({ force: false })
+    oneDriveHook.unmount()
   })
 })

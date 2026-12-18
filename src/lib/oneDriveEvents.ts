@@ -2,7 +2,7 @@ import { authorizedDropboxFetch } from './dropboxAuth'
 import { authorizedGoogleDriveFetch } from './googleDriveAuth'
 import { SYNC_PROVIDER_LABELS } from './syncState'
 import { authorizedOneDriveFetch } from './oneDriveAuth'
-import { assertTarget, acknowledgeDailyEvent, persistDailyCheckpoint, readDailyOutbox, type DailyEvent, type NotebookTarget } from './oneDriveDailyState'
+import { assertTarget, acknowledgeDailyEvent, persistDailyCheckpoint, readDailyOutbox, targetKey, type DailyEvent, type NotebookTarget } from './oneDriveDailyState'
 import { validItemAddress } from './oneDriveGraph'
 import { lazy } from './lazy'
 import { LEGACY_WORKSPACE_ID } from './workspaceIds'
@@ -40,11 +40,15 @@ const persistOutbox = () => {
   try { localStorage.setItem(OUTBOX_KEY, JSON.stringify([...outbox])) } catch { /* Retry in memory if storage is unavailable. */ }
 }
 
-const flushOutbox = async () => {
-  if (publishing || !navigator.onLine) return
+const flushOutbox = async (flushNow = false) => {
+  if (!navigator.onLine) return
+  if (retryTimer) {
+    if (!flushNow) return
+    clearTimeout(retryTimer)
+    retryTimer = undefined
+  }
+  if (publishing) return
   publishing = true
-  if (retryTimer) clearTimeout(retryTimer)
-  retryTimer = undefined
   try {
     for (const [item, version] of outbox) {
       await eventRequest(item, 'publish', undefined, version)
@@ -54,10 +58,10 @@ const flushOutbox = async () => {
     publishFailures = 0
   } catch (error) {
     const retryMs = (error as { retryMs?: number }).retryMs ?? 0
-    retryTimer = setTimeout(() => { retryTimer = undefined; void flushOutbox() }, Math.max(retryMs, Math.min(60_000, 1000 * 2 ** Math.min(++publishFailures, 6))))
+    retryTimer = setTimeout(() => { retryTimer = undefined; void flushOutbox(true) }, Math.max(retryMs, Math.min(60_000, 1000 * 2 ** Math.min(++publishFailures, 6))))
   } finally {
     publishing = false
-    if (outbox.size && !retryTimer) retryTimer = setTimeout(() => { retryTimer = undefined; void flushOutbox() }, 1000)
+    if (outbox.size && !retryTimer) retryTimer = setTimeout(() => { retryTimer = undefined; void flushOutbox(true) }, 1000)
   }
 }
 
@@ -108,7 +112,6 @@ export const createDailyEvents = (deps: DailyEventsDeps) => {
     let lastMessageAt = 0
     let failures = 0
     let lastRevision: string | null = null
-    const dailyRevisions = new Map<string, string>()
     const active = () => !disposed && navigator.onLine && document.visibilityState === 'visible'
     try {
       const stored: unknown = JSON.parse(localStorage.getItem(OUTBOX_KEY) ?? '[]')
@@ -139,8 +142,8 @@ export const createDailyEvents = (deps: DailyEventsDeps) => {
         if (report) onError(`${label} live updates disconnected. Reconnecting automatically.`)
         reconnect = setTimeout(() => { void connect() }, Math.max(delay ?? 0, Math.min(60_000, 1000 * 2 ** Math.min(failures++, 6))))
       }
-      if (daily) void flushDailyEvents(daily.target, guard)
-      else void flushOutbox()
+      if (daily) void flushDailyEvents(daily.target, guard, true)
+      else void flushOutbox(true)
       abort = new AbortController()
       try {
         if (daily) await guard(daily.target)
@@ -170,10 +173,15 @@ export const createDailyEvents = (deps: DailyEventsDeps) => {
             } else if (daily && event.sender !== sender && typeof event.revision === 'string') {
               if (event.type === 'inventory-invalidated') {
                 onChanged()
-              } else if (event.type === 'day-changed' && typeof event.item === 'string' && validEventItem(event.item, provider) && typeof event.dayId === 'string' &&
-                  /^\d{4}-\d{2}-\d{2}$/.test(event.dayId) && dailyRevisions.get(event.item) !== event.revision) {
-                dailyRevisions.set(event.item, event.revision)
-                onChanged({ type: 'day-changed', dayId: event.dayId, item: event.item, revision: event.revision })
+              } else if (event.type === 'day-changed' && typeof event.dayId === 'string' &&
+                  /^\d{4}-\d{2}-\d{2}$/.test(event.dayId) &&
+                  (event.item === undefined || (typeof event.item === 'string' && validEventItem(event.item, provider)))) {
+                onChanged({
+                  type: 'day-changed',
+                  dayId: event.dayId,
+                  ...(event.item !== undefined ? { item: event.item } : {}),
+                  revision: event.revision,
+                })
               }
             } else if (!daily && event.type === 'changed' && event.sender !== sender && typeof event.revision === 'string' &&
                 oneDriveEventItem(event.revision) === item && event.revision !== lastRevision) {
@@ -228,8 +236,16 @@ export const createDailyEvents = (deps: DailyEventsDeps) => {
       : provider === 'dropbox' ? authorizedDropboxFetch : authorizedGoogleDriveFetch
     const response = await fetchEvent(dailyApi(provider), { method: 'POST', signal,
       headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XmlHttpRequest' },
-      body: JSON.stringify({ ...(provider !== 'onedrive' ? { provider } : {}), folder: target.folder, action: !event ? 'subscribe' : event.type === 'day-changed' ? 'publish' : 'invalidate',
-        sender, ...(event?.type === 'day-changed' ? { item: event.item } : {}), revision: event?.revision }) })
+      body: JSON.stringify({
+        ...(provider !== 'onedrive' ? { provider } : {}),
+        folder: target.folder,
+        action: !event ? 'subscribe' : event.type === 'day-changed' ? 'publish' : 'invalidate',
+        sender,
+        ...(event?.type === 'day-changed'
+          ? { dayId: event.dayId, ...(event.item ? { item: event.item } : {}), ...(event.deleted ? { deleted: true } : {}) }
+          : {}),
+        revision: event?.revision,
+      }) })
     if (!response.ok) {
       const body = await response.json().catch(() => null) as { message?: string; code?: string } | null
       throw Object.assign(new Error(body?.message ?? `${SYNC_PROVIDER_LABELS[provider]} live updates are unavailable. Reconnecting automatically.`),
@@ -237,27 +253,47 @@ export const createDailyEvents = (deps: DailyEventsDeps) => {
     }
     return response
   }
-  let dailyPublishing = false
-  let queuedFlush: (() => Promise<void>) | undefined
-  let dailyRetry: ReturnType<typeof setTimeout> | undefined
-  let dailyFailures = 0
-  const flushDailyEvents = async (target: NotebookTarget, ungatedGuard: (target: NotebookTarget) => Promise<void>) => {
+  // Retry timers and backoff counters are scoped per notebook target so a
+  // backed-off or retired target never blocks its replacement.
+  type TargetFlushState = {
+    publishing: boolean
+    queuedFlush?: () => Promise<void>
+    retry?: ReturnType<typeof setTimeout>
+    failures: number
+  }
+  const flushStates = new Map<string, TargetFlushState>()
+  const stateForTarget = (target: NotebookTarget) => {
+    const key = targetKey(target)
+    let state = flushStates.get(key)
+    if (!state) {
+      state = { publishing: false, failures: 0 }
+      flushStates.set(key, state)
+    }
+    return { key, state }
+  }
+  const flushDailyEvents = async (target: NotebookTarget, ungatedGuard: (target: NotebookTarget) => Promise<void>, flushNow = false) => {
     if (!navigator.onLine) return
-    if (dailyPublishing) {
+    const { key, state } = stateForTarget(target)
+    // A retry is already scheduled for this notebook, possibly honoring
+    // Retry-After. It reads the whole outbox, so new uploads wait for it.
+    if (state.retry) {
+      if (!flushNow) return
+      clearTimeout(state.retry)
+      state.retry = undefined
+    }
+    if (state.publishing) {
       // The current publisher may already have taken its snapshot. Retain
       // the newest request with its own account and target guard.
-      queuedFlush = () => flushDailyEvents(target, ungatedGuard)
+      state.queuedFlush = () => flushDailyEvents(target, ungatedGuard)
       return
     }
     const guard = gated(ungatedGuard)
-    dailyPublishing = true
-    clearTimeout(dailyRetry)
-    dailyRetry = undefined
+    state.publishing = true
     try {
       await guard(target)
       const rows = await readDailyOutbox(target)
       // Nothing queued: skip the two whole-database saves below.
-      if (!rows.length) { dailyFailures = 0; return }
+      if (!rows.length) { state.failures = 0; return }
       // Upload result and notification intent are in the same persisted database
       // checkpoint. A restart retries metadata publication without re-uploading.
       await persistDailyCheckpoint()
@@ -275,18 +311,26 @@ export const createDailyEvents = (deps: DailyEventsDeps) => {
         await acknowledgeDailyEvent(row.entry.context, row.item, row.value)
       }
       await persistDailyCheckpoint()
-      dailyFailures = 0
+      state.failures = 0
     } catch (error) {
       try {
         await guard(target)
-        dailyRetry = setTimeout(() => { void flushDailyEvents(target, ungatedGuard) }, Math.max((error as { retryMs?: number }).retryMs ?? 0, Math.min(60_000, 1000 * 2 ** Math.min(++dailyFailures, 6))))
-      } catch { /* A different account/target must never publish this outbox. */ }
+        const delay = Math.max((error as { retryMs?: number }).retryMs ?? 0, Math.min(60_000, 1000 * 2 ** Math.min(++state.failures, 6)))
+        state.retry = setTimeout(() => {
+          state.retry = undefined
+          void flushDailyEvents(target, ungatedGuard, true)
+        }, delay)
+      } catch {
+        // A different account/target must never publish this outbox.
+        flushStates.delete(key)
+      }
     } finally {
-      dailyPublishing = false
-      const next = queuedFlush
-      queuedFlush = undefined
+      state.publishing = false
+      const next = state.queuedFlush
+      state.queuedFlush = undefined
+      if (!state.retry && !state.failures && !next) flushStates.delete(key)
       // A scheduled retry reads the whole outbox, including later entries.
-      if (next && !dailyRetry) await next()
+      if (next && !state.retry) await next()
     }
   }
   const startDailyOneDriveEvents = (target: NotebookTarget, onChanged: (event?: DailyEvent) => void, onError: (message: string) => void, onReady?: () => void) =>

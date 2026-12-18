@@ -1,7 +1,13 @@
 import { createDropboxDailyRemote } from '../src/lib/dropboxDailyRemote'
 import { createGoogleDriveDailyRemote } from '../src/lib/googleDriveDailyRemote'
-import { createOneDriveDailyRemote } from '../src/lib/oneDriveDailyRemote'
-import { createOneDriveGraph, type OneDriveGraphOptions } from '../src/lib/oneDriveGraphApi'
+import { createOneDriveDailyRemote, type OneDriveFile } from '../src/lib/oneDriveDailyRemote'
+import {
+  createOneDriveGraph,
+  GraphConflict,
+  GraphError,
+  UndeferredUpload,
+  type OneDriveGraphOptions,
+} from '../src/lib/oneDriveGraphApi'
 import { decodeNotebookDay, encodeNotebookDay, type DailyRemoteFile } from '../src/lib/notebookDays'
 import { annotateLocalNotebook } from '../src/lib/oneDriveBlame'
 import { addToDay, type AddToDayInput } from '../src/lib/noteWrites'
@@ -23,13 +29,22 @@ export type HostedDailyReadOptions = DayFilterOptions & {
   concurrency?: number
 }
 
+type NotesOptions<File extends DailyRemoteFile> = {
+  author?: string
+  onCommitted?: (id: string, file: File) => Promise<void>
+  // Last check before a note changes. Throwing stops the write.
+  beforeCommit?: () => Promise<void>
+  // The day existed when this write began and is gone now.
+  onVanished?: () => never
+}
+
 function createNotes<File extends DailyRemoteFile>(
   remote: DailyFiles<File>,
   provider: string,
   folder: string,
-  author = 'Agent',
-  onCommitted?: (id: string, file: File) => Promise<void>,
+  options: NotesOptions<File> = {},
 ) {
+  const author = options.author ?? 'Agent'
   const source = { provider, folderId: folder, format: 'daily' }
   const readDay = async (file: File, id: string) => {
     const content = await remote.download(file, id)
@@ -93,13 +108,8 @@ function createNotes<File extends DailyRemoteFile>(
     }
     for (let attempt = 0; attempt < 3; attempt++) {
       const file = await remote.stat(folder, id).catch(preparationFailed)
-      if (provider === 'onedrive') {
-        // Keep the operation reserved so replay cannot recreate the deleted day.
-        if (!file && previouslyExisted) {
-          throw new Error('OneDrive deleted or moved this day while the agent was writing. Check the notebook before starting a new operation.')
-        }
-        previouslyExisted ||= Boolean(file)
-      }
+      if (!file && previouslyExisted) options.onVanished?.()
+      previouslyExisted ||= Boolean(file)
       let content: string
       let write: () => Promise<string>
       let mutation: ReturnType<typeof addToDay>
@@ -112,8 +122,8 @@ function createNotes<File extends DailyRemoteFile>(
         else {
           const commit = await remote.prepareWrite(folder, id, file)
           write = async () => {
-            const uploaded = await commit(content, async () => {})
-            await onCommitted?.(id, uploaded)
+            const uploaded = await commit(content, options.beforeCommit ?? (async () => {}))
+            await options.onCommitted?.(id, uploaded)
             return content
           }
         }
@@ -140,9 +150,65 @@ export const createHostedDailyNotes = (provider: 'dropbox' | 'google-drive', fol
   ? createNotes(createDropboxDailyRemote(authorizedFetch), provider, folder)
   : createNotes(createGoogleDriveDailyRemote(authorizedFetch), provider, folder)
 
+const oneDriveFiles = (graph: OneDriveGraphOptions) => {
+  const remote = createOneDriveDailyRemote(createOneDriveGraph(graph))
+  return {
+    ...remote,
+    // Graph answers 404 for a missing day and for a missing notebook. Only the
+    // first is an empty day.
+    stat: async (targetFolder: string, dayId: string) => {
+      const file = await remote.stat(targetFolder, dayId)
+      if (!file) await remote.assertFolder(targetFolder)
+      return file
+    },
+    prepareWrite: async (targetFolder: string, dayId: string, current: OneDriveFile | null) => {
+      const write = await remote.prepareWrite(targetFolder, dayId, current)
+      return async (content: string, beforeCommit: () => Promise<void>) => {
+        let sent = false
+        try {
+          // The drive checks use a disposable file without notes.
+          return await write(
+            content,
+            async () => {
+              await beforeCommit()
+              sent = true
+            },
+            async () => {},
+          )
+        } catch (error) {
+          if (remote.isConflict(error)) throw error
+          // The day was deleted or moved after it was read.
+          if (current && error instanceof GraphError && error.status === 404) {
+            throw new GraphConflict(undefined, 404)
+          }
+          // Only a commit that may have reached the drive leaves the outcome
+          // open. A refusal, or any earlier failure, changed nothing.
+          const untouched = sent
+            ? error instanceof GraphError && error.status < 500 && error.status !== 408
+            : !(error instanceof UndeferredUpload && error.created)
+          if (!untouched) throw error
+          throw new ProviderWriteNotAppliedError(
+            error instanceof Error ? error.message : 'OneDrive did not save the day.',
+            { cause: error },
+          )
+        }
+      }
+    },
+  }
+}
+
 export const createHostedOneDriveNotes = (
   folder: string,
   graph: OneDriveGraphOptions,
   author: string,
   onCommitted: (id: string, file: DailyRemoteFile) => Promise<void>,
-) => createNotes(createOneDriveDailyRemote(createOneDriveGraph(graph)), 'onedrive', folder, author, onCommitted)
+  beforeCommit?: () => Promise<void>,
+) => createNotes(oneDriveFiles(graph), 'onedrive', folder, {
+  author,
+  onCommitted,
+  beforeCommit,
+  // Keep the operation reserved so replay cannot recreate the deleted day.
+  onVanished: () => {
+    throw new Error('OneDrive deleted or moved this day while the agent was writing. Check the notebook before starting a new operation.')
+  },
+})

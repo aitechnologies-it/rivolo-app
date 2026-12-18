@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { getPendingAuthWorkspaceId } from '../lib/workspaceProviders'
-import { discardOneDriveSetup, finishOneDriveSetup, isOneDriveSetupSignIn, oneDriveSetupConnections, oneDriveSetupRoles } from '../lib/workspaceSetup'
+import { discardOneDriveSetup, finishOneDriveSetup, isOneDriveSetupSignIn, oneDriveSetupConnections } from '../lib/workspaceSetup'
 import { requestOnboardingAgentAccess } from '../lib/agentAccessOnboarding'
 import { getWorkspaceProviders, isActiveWorkspace, openWorkspaceForCallback, settingsPathForCallback } from '../lib/workspaceRuntime'
 import { useOneDriveStore } from '../store/useOneDriveStore'
@@ -32,13 +32,24 @@ export default function OneDriveCallback() {
       try {
         // The Timeline's first-run setup opens the notebook it set up. A
         // sign-in from Settings returns there and leaves the Timeline as it was.
-        const setupRoles = oneDriveSetupRoles(state)
         const settingsPath = isOneDriveSetupSignIn(state) ? null : await settingsPathForCallback(workspaceId)
         if (!settingsPath) await openWorkspaceForCallback(workspaceId)
         // First-run setup also gives Team its own copy of this sign-in.
+        const providers = getWorkspaceProviders(workspaceId)
+        const activeProviderBefore = await providers.sync.getActiveProviderId()
         const alsoConnect = await oneDriveSetupConnections(workspaceId, state)
-        const signIn = await getWorkspaceProviders(workspaceId).oneDriveAuth.completeOneDriveAuth(code, state, alsoConnect)
-        await getWorkspaceProviders(workspaceId).sync.setActiveProviderId('onedrive')
+        const signIn = await providers.oneDriveAuth.completeOneDriveAuth(code, state, alsoConnect)
+        // Revalidate before activating OneDrive: another tab may have switched
+        // providers or altered OneDrive settings during redirect, exchange, or /me.
+        const expectedProvider = signIn.startedActiveProvider !== undefined ? signIn.startedActiveProvider : activeProviderBefore
+        const [activeProviderNow, stateNow] = await Promise.all([
+          providers.sync.getActiveProviderId(),
+          providers.oneDriveState.getOneDriveState(),
+        ])
+        if (activeProviderNow !== expectedProvider || activeProviderNow !== activeProviderBefore || stateNow.targetGeneration !== signIn.targetGeneration) {
+          throw new Error('OneDrive settings changed during sign-in. Please connect again.')
+        }
+        await providers.sync.setActiveProviderId('onedrive')
         if (isActiveWorkspace(workspaceId)) {
           await loadOneDriveState()
           await loadSyncState()
@@ -47,10 +58,11 @@ export default function OneDriveCallback() {
           void resyncHiddenNotebook(workspaceId)
         }
         // The first-run setup returns to the timeline; Settings otherwise.
-        const fromSetup = await finishOneDriveSetup(workspaceId, state, signIn.alsoConnected)
-        // First-run only: Agent access turns on once the daily folder exists,
-        // and a later reconnect never repeats this.
-        if (fromSetup) requestOnboardingAgentAccess(setupRoles)
+        const onboardingBindings = await finishOneDriveSetup(workspaceId, state, signIn.alsoConnected, signIn.targetGeneration)
+        const fromSetup = onboardingBindings !== null
+        // First-run only: Agent access turns on only for workspaces confirmed
+        // bound and unchanged by this sign-in, and a later reconnect never repeats this.
+        if (onboardingBindings?.length) requestOnboardingAgentAccess(onboardingBindings)
         setStatus('OneDrive connected. Redirecting...')
         navigate(fromSetup || !settingsPath ? '/' : settingsPath, { replace: true })
       } catch (err) {

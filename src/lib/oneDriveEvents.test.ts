@@ -95,3 +95,33 @@ it('does not reconnect live updates after the workspace loses its sign-in', asyn
   expect(fetchEvent).toHaveBeenCalledTimes(subscriptions)
   expect(Socket.instances).toHaveLength(1)
 })
+
+it('accepts missing-day notices without an item and does not suppress restored revisions in the browser', async () => {
+  const { createDailyEvents } = await import('./oneDriveEvents')
+  const fetchEvent = vi.fn(async () => Response.json({ ticket: 'encrypted-ticket' }))
+  const events = createDailyEvents({
+    assertTarget: async () => undefined,
+    readDailyOutbox: vi.fn(async () => []),
+    acknowledgeDailyEvent: vi.fn(),
+    persistDailyCheckpoint: vi.fn(),
+    authorizedOneDriveFetch: fetchEvent,
+    authorizedDropboxFetch: vi.fn(),
+    authorizedGoogleDriveFetch: vi.fn(),
+  })
+  const target = { provider: 'onedrive' as const, account: 'alice', folder: '/drives/d/items/notebook', generation: 1 }
+  const received: unknown[] = []
+  stop = events.startDailyOneDriveEvents(target, (event) => received.push(event), vi.fn())
+  await vi.advanceTimersByTimeAsync(0)
+  const socket = Socket.instances[0]
+  socket.receive({ type: 'day-changed', dayId: '2026-10-01', item: '/drives/d/items/f1', revision: 'rev-a', sender: 'other' })
+  // Missing-day notice carries no item ID.
+  socket.receive({ type: 'day-changed', dayId: '2026-10-01', revision: 'missing:abc', sender: 'other' })
+  // After self-deletion (where Worker excluded this browser), another device
+  // restores the day at its original revision 'rev-a': browser must forward it.
+  socket.receive({ type: 'day-changed', dayId: '2026-10-01', item: '/drives/d/items/f1', revision: 'rev-a', sender: 'other' })
+  expect(received).toEqual([
+    { type: 'day-changed', dayId: '2026-10-01', item: '/drives/d/items/f1', revision: 'rev-a' },
+    { type: 'day-changed', dayId: '2026-10-01', revision: 'missing:abc' },
+    { type: 'day-changed', dayId: '2026-10-01', item: '/drives/d/items/f1', revision: 'rev-a' },
+  ])
+})

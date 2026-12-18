@@ -78,4 +78,22 @@ describe('OneDrive OAuth Pages Functions', () => {
     expect(result.headers.get('Set-Cookie')).toContain('Max-Age=0')
     expect(fetchMock).not.toHaveBeenCalled()
   })
+
+  it('protects an occupied secondary slot cookie during alsoConnect while updating the initiating slot', async () => {
+    const { cookieConfigForSlot } = await import('../../functions/_lib/tokenCookie')
+    const teamConfig = cookieConfigForSlot(oneDriveCookieConfig(env), 'team')
+    const existingTeamCookie = (await createTokenCookieHeader(request('exchange'), teamConfig, 'existing-team-refresh')).split(';')[0]
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+      access_token: 'new-access', refresh_token: 'new-personal-refresh', expires_in: 3600,
+    })))
+    const result = await exchange({
+      request: request('exchange', { code: 'auth-code', codeVerifier: 'verifier', alsoConnect: ['team'] }, existingTeamCookie),
+      env,
+    } as never) as Response
+    expect(result.status).toBe(200)
+    expect(await result.json()).toMatchObject({ accessToken: 'new-access', alsoConnected: [] })
+    const cookies = result.headers.getSetCookie()
+    expect(cookies.some((header) => header.startsWith(`${oneDriveCookieConfig(env).name}=`))).toBe(true)
+    expect(cookies.some((header) => header.startsWith(`${teamConfig.name}=`))).toBe(false)
+  })
 })

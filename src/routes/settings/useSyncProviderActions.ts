@@ -71,6 +71,12 @@ export const useSyncProviderActions = ({
     setPushBlocked(false)
   }
 
+  // A daily message may ask for a choice between the copies. Offer both here.
+  const offerBothCopies = () => {
+    setPullRefused(true)
+    setPushBlocked(true)
+  }
+
   const requireSafeSyncTab = () => {
     const reason = claimPrimaryTabForSync()
     if (reason) setStatus(reason)
@@ -165,7 +171,9 @@ export const useSyncProviderActions = ({
     const message = error instanceof Error ? error.message : `${label} ${operation} failed.`
     setStatus(message)
     // Attention belongs to the shown notebook; another one reports here.
-    if ((provider === 'onedrive' || daily) && !quiet()) recordSyncAttention(operation, message)
+    if (provider !== 'onedrive' && !daily) return
+    if (!quiet()) recordSyncAttention(operation, message)
+    else offerBothCopies()
   }
 
   const runPull = async (options: { force: boolean; allowUnsafeImport: boolean }) => {
@@ -232,7 +240,10 @@ export const useSyncProviderActions = ({
         setStatus(blockedPushMessage(result.reason, label))
         return
       }
-      clearRefusals()
+      // Some days uploaded and others still need attention. The shown notebook
+      // has its own alert for them.
+      if (result.status === 'pushed' && result.attention && (provider === 'onedrive' || daily) && quiet()) offerBothCopies()
+      else clearRefusals()
       setStatus(result.status === 'clean' ? 'No local changes to push.' : result.attention ?? `Uploaded to ${label}.`)
     } catch (error) {
       reportSyncFailure('push', error)

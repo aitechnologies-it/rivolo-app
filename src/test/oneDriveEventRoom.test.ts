@@ -44,6 +44,40 @@ it('deduplicates by item so two different days with the same opaque eTag both br
   expect(reader.send).toHaveBeenCalledTimes(2)
 })
 
+it('deduplicates by day across delete and restore, clears latest:* on inventory-invalidated, and honors force reconciliation', async () => {
+  vi.stubGlobal('WebSocketRequestResponsePair', class {})
+  const writer = { deserializeAttachment: () => ({ sender: 'writer', expires: Date.now() + 60_000 }), send: vi.fn(), close: vi.fn() }
+  const reader = { deserializeAttachment: () => ({ sender: 'reader', expires: Date.now() + 60_000 }), send: vi.fn(), close: vi.fn() }
+  const storage = new Map<string, string>()
+  const room = new OneDriveEvents({
+    setWebSocketAutoResponse: vi.fn(),
+    getWebSockets: () => [writer, reader],
+    storage: {
+      get: async (key: string) => storage.get(key),
+      put: async (key: string, value: string) => storage.set(key, value),
+      list: async ({ prefix }: { prefix: string }) => new Map([...storage.entries()].filter(([k]) => k.startsWith(prefix))),
+      delete: async (keys: string[]) => { for (const k of keys) storage.delete(k) },
+    },
+  } as never)
+  const send = (body: object) => room.fetch(new Request('https://channel/publish', { method: 'POST', body: JSON.stringify(body) }))
+
+  await send({ type: 'day-changed', dayId: '2026-10-01', item: '/drives/d/items/A', revision: 'v1', sender: 'writer' })
+  await send({ type: 'day-changed', dayId: '2026-10-01', item: '/drives/d/items/a', revision: 'v1', sender: 'writer' })
+  await send({ type: 'day-changed', dayId: '2026-10-01', revision: 'missing:1', sender: 'writer' })
+  await send({ type: 'day-changed', dayId: '2026-10-01', item: '/drives/d/items/A', revision: 'v1', sender: 'writer' })
+  expect(reader.send).toHaveBeenCalledTimes(3)
+
+  // Contradicted delayed deletion broadcasts even when latest:<dayId> already matches.
+  await send({ type: 'day-changed', dayId: '2026-10-01', item: '/drives/d/items/A', revision: 'v1', sender: '', force: true })
+  expect(writer.send).toHaveBeenCalledTimes(1)
+  expect(JSON.parse(writer.send.mock.calls[0][0])).not.toHaveProperty('force')
+
+  // inventory-invalidated wipes latest:* so a later event at v1 broadcasts again.
+  await send({ type: 'inventory-invalidated', revision: 'inv-1', sender: 'writer' })
+  await send({ type: 'day-changed', dayId: '2026-10-01', item: '/drives/d/items/A', revision: 'v1', sender: 'writer' })
+  expect(reader.send).toHaveBeenCalledTimes(6)
+})
+
 it('keeps the first migration destination immutable and refuses completion by an expired generation', async () => {
   vi.stubGlobal('WebSocketRequestResponsePair', class {})
   const values = new Map<string, unknown>()

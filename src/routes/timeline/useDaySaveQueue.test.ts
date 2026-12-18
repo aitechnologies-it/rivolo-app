@@ -28,7 +28,7 @@ describe('editor drafts during OneDrive sync', () => {
       canSync: true, updateDayContent, onAutoPush: vi.fn(),
     }))
     const before = getEditorRevision()
-    act(() => result.current.scheduleSave('2026-09-30', 'Typing'))
+    act(() => result.current.scheduleSave('2026-09-30', 'Typing', ''))
     expect(getEditorRevision()).toBeGreaterThan(before)
     expect(getPendingEditorDayIds().has('2026-09-30')).toBe(true)
     expect(updateDayContent).not.toHaveBeenCalled()

@@ -17,11 +17,16 @@ export type DailyState = {
   dayId: string; item: string | null; eTag: string | null; baseline: string | null
   uploadedHash: string | null; localRevision: number; deleted: boolean
   error?: string | null
+  // The person chose this device's copy, but its upload is not confirmed. The
+  // ordinary sync keeps both copies until the choice is made again.
+  keepDevice?: true
   deleteUncertain?: true | { ref: string; revision: string }
   // Written before an upload: the hash sent and the local document it was
   // merged from. If the reply is lost, the next pass recognises its own upload.
   pending?: { hash: string; base: string; remoteRevision?: string; remoteRef?: string; createRef?: string; applied?: { uploaded: string; previous: string; submitted: string } } | null
 }
+export const freshDailyState = (dayId: string): DailyState =>
+  ({ dayId, item: null, eTag: null, baseline: null, uploadedHash: null, localRevision: 0, deleted: false })
 export type DayChange = { dayId: string; revision: number; deleted: boolean }
 export const targetKey = (target: NotebookTarget) => JSON.stringify(
   target.provider === 'onedrive' ? [target.account, target.folder] : [target.provider, target.account, target.folder],
@@ -51,9 +56,36 @@ export const writeDayInDatabase = (db: RivoloDatabase, id: string, content: stri
 
 export type NotebookProgress = { inventoryComplete: boolean; loaded: number; total: number; lastReconciledAt: number | null; completedOnce?: boolean }
 
-export type DailyEvent = { type: 'day-changed'; dayId: string; item: string; revision: string } | { type: 'inventory-invalidated'; revision: string }
+export type DailyEvent =
+  | { type: 'day-changed'; dayId: string; item?: string; revision: string; deleted?: true }
+  | { type: 'inventory-invalidated'; revision: string }
 
 export type OutboxEntry = { context: string; folder: string; account: string | null; event: DailyEvent }
+
+// During a long relay outage, one request to check every day replaces more
+// notices than this.
+export const MAX_QUEUED_EVENTS = 50
+const WHOLE_NOTEBOOK = 'inventory'
+
+const queueDailyEventInDatabase = (db: RivoloDatabase, target: NotebookTarget, event: DailyEvent) => {
+  const context = targetKey(target)
+  const write = (item: string, nextEvent: DailyEvent) => {
+    const entry: OutboxEntry = { context, folder: target.folder, account: target.account, event: nextEvent }
+    executeSql(db, 'INSERT INTO onedrive_outbox VALUES (?, ?, ?) ON CONFLICT(context, item) DO UPDATE SET value = excluded.value',
+      [context, item, JSON.stringify(entry)])
+  }
+  const slot = event.type === 'day-changed' ? (event.item ?? event.dayId) : WHOLE_NOTEBOOK
+  const others = queryFirstRow<{ total: number; whole: number | null }>(db,
+    'SELECT COUNT(*) AS total, SUM(item = ?) AS whole FROM onedrive_outbox WHERE context = ? AND item != ?',
+    [WHOLE_NOTEBOOK, context, slot])
+  if (event.type === 'day-changed' && !others?.whole && (others?.total ?? 0) < MAX_QUEUED_EVENTS) {
+    write(slot, event)
+    return
+  }
+  // A new revision each time, so finishing an earlier send cannot clear it.
+  executeSql(db, 'DELETE FROM onedrive_outbox WHERE context = ?', [context])
+  write(WHOLE_NOTEBOOK, event.type === 'day-changed' ? { type: 'inventory-invalidated', revision: crypto.randomUUID() } : event)
+}
 
 type DailyDatabase = Pick<DatabaseRuntime, 'flushDatabaseSave' | 'queryAll' | 'queryOne' | 'run' | 'runAtomicDatabaseMutation'>
 type DailySettings = Pick<typeof legacySettings, 'getJsonSetting' | 'setJsonSetting'>
@@ -103,6 +135,16 @@ export const createDailySyncState = (
     }, { shouldMarkChanged: (result) => result === null })
     if (rejected) throw rejected.error
   }
+  const markKeepDevice = async (target: NotebookTarget, assertTargetInDatabase: TargetGuard, dayIds: string[]) => {
+    const states = new Map((await listDailyStates(target)).map((state) => [state.dayId, state]))
+    await runAtomicDatabaseMutation((db) => {
+      assertTargetInDatabase(db, target)
+      for (const dayId of dayIds) {
+        writeDailyStateInDatabase(db, target, { ...states.get(dayId) ?? freshDailyState(dayId), keepDevice: true })
+      }
+    })
+    await persistDailyCheckpoint()
+  }
   const listDailyErrors = async (target: NotebookTarget) =>
     (await queryAll<{ error: string }>('SELECT error FROM onedrive_daily_state WHERE target = ? AND error IS NOT NULL', [targetKey(target)])).map((row) => row.error)
   const listDirtyDays = async (target: NotebookTarget): Promise<DayChange[]> => {
@@ -129,12 +171,12 @@ export const createDailySyncState = (
   }
 
   const queueDailyEvent = async (target: NotebookTarget, event: DailyEvent) => {
-    const entry: OutboxEntry = { context: targetKey(target), folder: target.folder, account: target.account, event }
-    await run('INSERT INTO onedrive_outbox VALUES (?, ?, ?) ON CONFLICT(context, item) DO UPDATE SET value = excluded.value',
-      [entry.context, event.type === 'day-changed' ? event.item : 'inventory', JSON.stringify(entry)])
+    await runAtomicDatabaseMutation((db) => {
+      queueDailyEventInDatabase(db, target, event)
+    })
   }
   const readDailyOutbox = async (target: NotebookTarget) => {
-    const rows = await queryAll<{ item: string; value: string }>('SELECT item, value FROM onedrive_outbox WHERE context = ?', [targetKey(target)])
+    const rows = await queryAll<{ item: string; value: string }>('SELECT item, value FROM onedrive_outbox WHERE context = ? ORDER BY rowid', [targetKey(target)])
     return rows.map((row) => ({ item: row.item, value: row.value, entry: JSON.parse(row.value) as OutboxEntry }))
   }
   const acknowledgeDailyEvent = async (context: string, item: string, value: string) =>
@@ -145,11 +187,7 @@ export const createDailySyncState = (
     await runAtomicDatabaseMutation((db) => {
       assertTargetInDatabase(db, target)
       writeDailyStateInDatabase(db, target, state)
-      if (event) {
-        const entry: OutboxEntry = { context: targetKey(target), folder: target.folder, account: target.account, event }
-        executeSql(db, 'INSERT INTO onedrive_outbox VALUES (?, ?, ?) ON CONFLICT(context, item) DO UPDATE SET value = excluded.value',
-          [entry.context, event.type === 'day-changed' ? event.item : 'inventory', JSON.stringify(entry)])
-      }
+      if (event) queueDailyEventInDatabase(db, target, event)
     })
     await persistDailyCheckpoint()
   }
@@ -172,6 +210,7 @@ export const createDailySyncState = (
     listDailyStateIds,
     listDailyStates,
     writeDailyState,
+    markKeepDevice,
     listDailyErrors,
     listDirtyDays,
     getNotebookProgress,
@@ -191,6 +230,7 @@ export const {
   listDailyStateIds,
   listDailyStates,
   writeDailyState,
+  markKeepDevice,
   listDailyErrors,
   listDirtyDays,
   getNotebookProgress,

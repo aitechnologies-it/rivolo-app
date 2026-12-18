@@ -48,11 +48,28 @@ export class OneDriveEvents {
       return new Response(null, { status: 101, webSocket: client })
     }
     if (path === '/publish' && request.method === 'POST') {
-      const event = await request.json() as { type: string; revision: string; sender: string; item?: string }
+      const { force, ...event } = await request.json() as {
+        type: string; revision: string; sender: string; dayId?: string; item?: string; force?: boolean
+      }
       // Deduplicate retries even across hibernation; only validated server events
       // enter this endpoint, never messages sent by browser WebSockets.
-      const dedupeKey = `revision:${event.item ?? event.type}`
-      if (await this.state.storage.get(dedupeKey) !== event.revision) {
+      // Per-day events share one slot for presence and absence so a file
+      // restored at an earlier revision after deletion is announced again.
+      const isDayChanged = event.type === 'day-changed'
+      const dedupeKey = isDayChanged
+        ? `latest:${event.dayId ?? event.item?.toLowerCase() ?? event.type}`
+        : `revision:${event.item ?? event.type}`
+      const dedupeValue = isDayChanged
+        ? JSON.stringify([event.item?.toLowerCase() ?? null, event.revision])
+        : event.revision
+      if (force || await this.state.storage.get(dedupeKey) !== dedupeValue) {
+        if (event.type === 'inventory-invalidated' && typeof this.state.storage.list === 'function' && typeof this.state.storage.delete === 'function') {
+          // Legacy invalidations or outbox collapses may cover deletions; clear
+          // per-day dedupe history so later restorations at prior revisions are
+          // never suppressed.
+          const latestKeys = await this.state.storage.list({ prefix: 'latest:' })
+          if (latestKeys.size) await this.state.storage.delete([...latestKeys.keys()])
+        }
         const message = JSON.stringify(event)
         for (const socket of this.state.getWebSockets()) {
           const attachment = socket.deserializeAttachment() as { sender: string; expires: number }
@@ -61,7 +78,7 @@ export class OneDriveEvents {
             try { socket.send(message) } catch { socket.close(1011, 'Reconnect') }
           }
         }
-        await this.state.storage.put(dedupeKey, event.revision)
+        await this.state.storage.put(dedupeKey, dedupeValue)
       }
       return new Response(null, { status: 204 })
     }

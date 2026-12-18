@@ -25,7 +25,7 @@ vi.mock('./db', () => ({
   // Editor drafts are tracked by pendingEditorSaves in these tests; the
   // database-level draft queue stays empty.
   registerDayDraftRecoveryHandler: () => {}, markNewDayForRecovery: () => {},
-  getPendingDayDraft: () => null, getPendingDayDraftIds: () => [],
+  getPendingDayDraft: () => null, refreshPendingDayDraft: () => {}, getPendingDayDraftIds: () => [],
   getCommittedDayDraftGeneration: () => 0, isDayDraftGenerationStale: () => false,
   acknowledgePendingDayDraft: () => {},
 }))
@@ -46,6 +46,7 @@ beforeEach(async () => {
   ensureDatabaseSchema(dbMock.db)
   graph = createGraphFixture()
   vi.stubGlobal('fetch', graph.fetch)
+  await (await import('./syncState')).updateSyncState({ activeProvider: 'onedrive' })
   await (await import('./oneDriveState')).updateOneDriveState({ connected: true, accountId: 'alice', accountName: 'Alice', filePath: '/Rivolo', folderId: graph.folder, migrationStatus: 'complete' })
 })
 afterEach(() => { dbMock.db?.close(); vi.unstubAllGlobals() })
@@ -117,6 +118,100 @@ describe('OneDrive daily notebook sync', () => {
     expect([...graph.texts.values()].some((text) => text.includes('Private local note'))).toBe(false)
     expect([...graph.items.values()].some((item) => item.name.startsWith('.rivolo-condition-'))).toBe(false)
   })
+  it.each(['If-Match', 'If-None-Match'] as const)('never uploads notes to a personal drive whose final commit ignores %s', async (header) => {
+    graph.ignoreCommitCondition(header)
+    await (await import('./dayRepository')).saveDay(id, 'Private local note', 'Thursday')
+    await expect((await import('./oneDrive')).pushToOneDrive()).rejects.toThrow('did not verify conditional file writes')
+    const sent = graph.fetch.mock.calls.filter(([url]) => String(url).startsWith('https://upload.test/'))
+      .map(([, init]) => new TextDecoder().decode(init?.body as Uint8Array | undefined))
+    expect(sent.join()).toContain('Rejected deferred commit')
+    expect(sent.join()).not.toContain('Private local note')
+    expect(graph.counters.commits).toEqual([])
+    expect([...graph.items.values()].some((item) => item.name.startsWith('.rivolo-condition-'))).toBe(false)
+  })
+  it.each([
+    ['a short 201 reply', ({ id: itemId, name }: { id: string; name: string }) => ({ id: itemId, name, file: {} }), 201 as const],
+    ['a short 200 reply', ({ id: itemId, name }: { id: string; name: string }) => ({ id: itemId, name, file: {} }), 200 as const],
+    ['an empty reply', () => null, 201 as const],
+  ])('removes the probe file of a personal drive that commits with the bytes, after %s', async (_, reply, status) => {
+    graph.commitEarly(reply, status)
+    await (await import('./dayRepository')).saveDay(id, 'Private local note', 'Thursday')
+    await expect((await import('./oneDrive')).pushToOneDrive()).rejects.toThrow('did not verify conditional file writes')
+    expect([...graph.items.values()].some((item) => item.name.startsWith('.rivolo-condition-'))).toBe(false)
+    const removed = graph.fetch.mock.calls.filter(([url, init]) => init?.method === 'DELETE' && String(url).startsWith('https://graph'))
+    expect(removed.map(([, init]) => new Headers(init!.headers).get('If-Match'))).toEqual(['v1'])
+    expect([...graph.texts.values()].some((text) => text.includes('Private local note'))).toBe(false)
+    expect(graph.counters.commits).toEqual([])
+  })
+  it('deletes nothing when an early reply names a file other than the check’s own', async () => {
+    await baseline(doc('History', previous), previous)
+    graph.commitEarly(() => ({ id: `file-${previous}`, name: `${previous}.md`, file: {} }), 201)
+    await (await import('./dayRepository')).saveDay(id, 'Private local note', 'Thursday')
+    await expect((await import('./oneDrive')).pushToOneDrive()).rejects.toThrow('did not verify conditional file writes')
+    const deletes = graph.fetch.mock.calls.filter(([url, init]) => init?.method === 'DELETE' && String(url).startsWith('https://graph'))
+    expect(deletes).toEqual([])
+    expect(graph.texts.get(`file-${previous}`)).toContain('History')
+  })
+  it('checks a personal drive once at the final commit and does not treat an early 412 as proof', async () => {
+    await (await import('./dayRepository')).saveDay(id, 'Private local note', 'Thursday')
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/createUploadSession') ? new Response(null, { status: 412 }) : graph.fetch(input, init))
+    await expect((await import('./oneDrive')).pushToOneDrive()).rejects.toThrow('did not verify conditional file writes')
+    expect(graph.counters.commits).toEqual([])
+
+    vi.stubGlobal('fetch', graph.fetch)
+    await (await import('./oneDrive')).pushToOneDrive()
+    expect([...graph.items.values()].some((item) => item.name.startsWith('.rivolo-condition-'))).toBe(false)
+    graph.fetch.mockClear()
+    await (await import('./dayRepository')).saveDay(id, 'Third', 'Thursday')
+    await (await import('./oneDrive')).pushToOneDrive()
+    expect(graph.fetch.mock.calls.some(([url]) => String(url).includes('rivolo-condition'))).toBe(false)
+  })
+  it('refuses inventory and parent creation when the notebook folder disappeared', async () => {
+    await baseline(doc('Keep'))
+    graph.items.delete(graph.folder)
+    await expect((await import('./oneDrive')).pullFromOneDrive()).rejects.toThrow('notebook folder is missing')
+    expect((await (await import('./dayRepository')).getDay(id))?.contentMd).toBe('Keep')
+
+    await (await import('./dayRepository')).saveDay('2027-01-02', 'New year note', 'Saturday')
+    await expect((await import('./oneDrive')).pushToOneDrive()).rejects.toThrow('notebook folder is missing')
+    expect(graph.counters.commits).toEqual([])
+  })
+  it.each(['pushToOneDrive', 'pullFromOneDrive'] as const)('keeps cloud authors of matching text on first %s without a baseline', async (first) => {
+    const bobs = await writeNotebookAuthors(doc('One\nTwo'), new Map([[id, ['Bob', 'Carol']]]))
+    graph.addDay(id, bobs)
+    await (await import('./dayRepository')).saveDay(id, 'One\nTwo', 'Thursday')
+    await (await import('./oneDrive'))[first]()
+    expect(graph.texts.get(`file-${id}`)).toBe(bobs)
+    expect(graph.counters.commits).toEqual([])
+    await (await import('./dayRepository')).saveDay(id, 'One\nTwo\nThree', 'Thursday')
+    await (await import('./oneDrive')).pushToOneDrive()
+    expect((await readNotebookAuthors(graph.texts.get(`file-${id}`)!)).get(id)).toEqual(['Bob', 'Carol', 'Alice'])
+  })
+  it('marks keepDevice durably across an interrupted OneDrive forced push and stops on conflict', async () => {
+    const days = await import('./dayRepository')
+    const sync = await import('./oneDrive')
+    await days.saveDay(id, 'Local today', 'Thursday')
+    await days.saveDay(previous, 'Local previous', 'Wednesday')
+    graph.addDay(id, doc('Cloud today', id), 'v1')
+    graph.addDay(previous, doc('Cloud previous', previous), 'v1')
+
+    // Interrupt forced push after uploading one day.
+    graph.setFailure(previous)
+    await expect(sync.pushToOneDrive(true)).resolves.toMatchObject({ status: 'pushed', attention: expect.stringContaining('500') })
+    expect(graph.counters.commits).toEqual([id])
+    // Ordinary sync must not silently overwrite or skip the unfinished keepDevice day.
+    graph.setFailure(null)
+    await expect(sync.pullFromOneDrive({ skipDirty: true })).resolves.toMatchObject({ status: 'noop' })
+    expect((await days.getDay(previous))?.contentMd).toBe('Local previous')
+    await expect(sync.pushToOneDrive()).rejects.toThrow('keeping this device\'s copy did not finish')
+    // A concurrent cloud edit during a forced push stops instead of looping blindly.
+    graph.afterBytes(async () => { graph.addDay(previous, doc('Cloud changed mid-force', previous), 'v2') })
+    await expect(sync.pushToOneDrive(true)).rejects.toThrow('keeping this device\'s copy did not finish')
+    // Choosing Keep this device again finishes cleanly.
+    await expect(sync.pushToOneDrive(true)).resolves.toMatchObject({ status: 'pushed' })
+    expect(graph.texts.get(`file-${previous}`)).toContain('Local previous')
+  })
   it('requires a choice for unknown differing cloud days, then preserves the selected device copy', async () => {
     graph.addDay(id, doc('Existing cloud note'))
     await (await import('./dayRepository')).saveDay(id, 'Independent local note', 'Thursday')
@@ -142,11 +237,12 @@ describe('OneDrive daily notebook sync', () => {
     expect(result.status).toBe('pushed')
     expect(graph.counters.commits).toEqual([id])
     expect(graph.counters.downloads).toEqual([])
-    const session = graph.fetch.mock.calls.find(([url]) => String(url).endsWith('/createUploadSession'))!
+    const session = graph.fetch.mock.calls.find(([url]) => String(url).endsWith(`/file-${id}/createUploadSession`))!
     expect(JSON.parse(session[1]!.body as string).deferCommit).toBe(true)
-    const commit = graph.fetch.mock.calls.find(([url, init]) => String(url).startsWith('https://graph') && init?.method === 'PUT')!
+    const commit = graph.fetch.mock.calls.find(([url, init]) => String(url).endsWith(`/file-${id}`) && init?.method === 'PUT')!
     expect(new Headers(commit[1]!.headers).get('If-Match')).toBe('v1')
-    const bytes = graph.fetch.mock.calls.find(([url, init]) => String(url).startsWith('https://upload') && init?.method === 'PUT')![1]!
+    const uploadUrl = JSON.parse(commit[1]!.body as string)['@microsoft.graph.sourceUrl']
+    const bytes = graph.fetch.mock.calls.find(([url, init]) => String(url) === uploadUrl && init?.method === 'PUT')![1]!
     expect(new Headers(bytes.headers).has('Authorization')).toBe(false)
     expect(new TextDecoder().decode(bytes.body as Uint8Array)).toContain('Caffè ☕')
     expect(await (await import('./oneDrive')).getOneDriveStatus()).toMatchObject({ localDirty: false, notebookChannel: graph.folder })
@@ -230,12 +326,13 @@ describe('OneDrive daily notebook sync', () => {
     expect(await (await import('./oneDrive')).pushToOneDrive()).toEqual({ status: 'clean' })
     expect(graph.counters.commits).toEqual([])
   })
-  it('propagates an explicit deletion and queues a folder invalidation', async () => {
+  it('propagates an explicit deletion and queues a per-day deletion notice, including after a lost deletion reply', async () => {
     await baseline(doc('Delete me'))
     await (await import('./dayRepository')).deleteDay(id)
     await (await import('./oneDrive')).pushToOneDrive()
     expect(graph.texts.has(`file-${id}`)).toBe(false)
-    expect((await (await import('./oneDriveDailyState')).readDailyOutbox(await target()))[0].entry.event.type).toBe('inventory-invalidated')
+    expect((await (await import('./oneDriveDailyState')).readDailyOutbox(await target()))[0].entry.event)
+      .toMatchObject({ type: 'day-changed', dayId: id, item: `/drives/drive/items/file-${id}`, deleted: true })
   })
   it('confirms a missing remote file by ID before deleting a clean local day, but keeps a new local edit', async () => {
     await baseline(doc('Gone'))

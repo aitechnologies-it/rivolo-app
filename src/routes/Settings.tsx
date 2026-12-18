@@ -580,12 +580,13 @@ function LoadedNotebookSettings({
     const dailyFolderId = activeSyncStatus.daily ? activeSyncStatus.notebookChannel ?? undefined : undefined
     const googleFile = googleDrive.fileId ?? dailyFolderId
     const oneDriveFolder = activeProvider === 'onedrive' ? oneDrive.notebookFolder : null
+    const oneDriveAccountId = activeProvider === 'onedrive' ? oneDrive.accountId : null
     const enabled = selectedSyncProvider === 'dropbox'
       ? await agentAccess.enable({ provider: 'dropbox', path: savedDropboxPath, dailyFolderId }, settingsWorkspaceId)
       : selectedSyncProvider === 'google-drive' && googleFile
         ? await agentAccess.enable({ provider: 'google-drive', fileId: googleFile, dailyFolderId }, settingsWorkspaceId)
-        : selectedSyncProvider === 'onedrive' && oneDriveFolder
-          ? await agentAccess.enable({ provider: 'onedrive', folder: oneDriveFolder }, settingsWorkspaceId)
+        : selectedSyncProvider === 'onedrive' && oneDriveFolder && oneDriveAccountId
+          ? await agentAccess.enable({ provider: 'onedrive', folder: oneDriveFolder, accountId: oneDriveAccountId }, settingsWorkspaceId)
           : false
     if (!enabled) {
       restoreOwner()

@@ -3,12 +3,29 @@ export const validItem = (value: unknown): value is string => typeof value === '
   /^\/drives\/[A-Za-z0-9!_%.-]+\/items\/[A-Za-z0-9!_%.-]+$/.test(value) && value.length < 1024
 export type GraphItem = { id: string; name: string; eTag: string; file?: object; folder?: object; parentReference: { id: string; driveId: string } }
 export const address = (item: GraphItem) => `/drives/${encodeURIComponent(item.parentReference.driveId)}/items/${encodeURIComponent(item.id)}`
+export const dayPath = (dayId: string) => `${dayId.slice(0, 4)}/${dayId.slice(5, 7)}/${dayId}.md`
 export const roomName = async (identity: string) => {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity))
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
+// Shared by Pages daily-events and hosted MCP so mixed-case Graph drive/item
+// IDs always resolve to the same Durable Object room.
+export const oneDriveDailyRoomName = (folderAddress: string) => roomName(`daily:${folderAddress.toLowerCase()}`)
+// Stands for one report of a missing day. Unverified client item/revision
+// strings never leave the Function verbatim.
+export const missingDayRevision = async (dayId: string, item: string, revision: string) =>
+  `missing:${await roomName(JSON.stringify([dayId, item, revision]))}`
+export const missingLegacyRevision = async (item: string) => `missing:${await roomName(item)}`
 export const graphMetadata = async (item: string, authorization: string) => {
   const response = await fetch(`${GRAPH}${item}?$select=id,name,eTag,file,folder,parentReference`, { headers: { Authorization: authorization } })
+  if (!response.ok) throw response
+  const result = await response.json() as GraphItem
+  if (!result.id || !result.parentReference?.driveId) throw new Response(null, { status: 400 })
+  return result
+}
+export const graphOptionalMetadata = async (item: string, authorization: string) => {
+  const response = await fetch(`${GRAPH}${item}?$select=id,name,eTag,file,folder,parentReference`, { headers: { Authorization: authorization } })
+  if (response.status === 404) return null
   if (!response.ok) throw response
   const result = await response.json() as GraphItem
   if (!result.id || !result.parentReference?.driveId) throw new Response(null, { status: 400 })

@@ -27,6 +27,8 @@ import { runWorkspaceLeaveHooks } from './workspaceLeaveHooks'
 import { setWorkspaceSyncGate } from './workspaceSyncGate'
 import { DEFAULT_GOOGLE_DRIVE_FILE_NAME, DEFAULT_GOOGLE_DRIVE_FOLDER_NAME } from './googleDriveState'
 import { DEFAULT_DROPBOX_PATH } from './dropbox'
+import { BLOCKED_RECHECK_MS, setOneDrivePeers, type OneDrivePeer } from './oneDriveMigration'
+import { knownAncestors, type FolderAncestry } from './oneDriveState'
 
 export { registerWorkspaceLeaveHook } from './workspaceLeaveHooks'
 export { getWorkspaceProviders } from './workspaceProviders'
@@ -335,7 +337,7 @@ const readNotebookIdentity = async (workspaceId: string, provider: SyncProviderI
     const state = await providers.oneDriveState.getOneDriveState()
     return {
       ids: [state.folderId].filter((id): id is string => Boolean(id)),
-      ancestors: state.folderId ? state.folderAncestors ?? [] : [],
+      ancestors: knownAncestors(state, state.folderId),
       path: oneDriveNotebookPath(state.filePath),
       account: state.accountId,
       connected: state.connected,
@@ -377,9 +379,14 @@ const pathsOverlap = (left: string, right: string, sameAccount: boolean) => {
   return longer === shorter || longer.startsWith(`${shorter}/`)
 }
 
+const hasId = (list: string[], candidate: string) => {
+  const lower = candidate.toLowerCase()
+  return list.some((item) => item.toLowerCase() === lower)
+}
+
 const overlaps = (left: NotebookIdentity, right: NotebookIdentity) => {
-  if (left.ids.some((id) => right.ids.includes(id) || right.ancestors.includes(id))) return true
-  if (right.ids.some((id) => left.ancestors.includes(id))) return true
+  if (left.ids.some((id) => hasId(right.ids, id) || hasId(right.ancestors, id))) return true
+  if (right.ids.some((id) => hasId(left.ancestors, id))) return true
   // An identical sharing URL names the same folder even on different accounts.
   if (left.path?.startsWith('https://') && left.path === right.path) return true
   // Drive-relative paths in two different accounts can name different folders.
@@ -428,6 +435,21 @@ export const findNotebookTargetConflict = async (provider: SyncProviderId, targe
 // Sync refuses to run while both workspaces resolve to the same notebook.
 // `candidate` is a folder about to be used, before it is stored.
 export const assertDistinctNotebook = async (workspaceId: string, candidate?: NotebookCandidate) => {
+  try {
+    await checkDistinctNotebook(workspaceId, candidate)
+  } catch (error) {
+    // A stored overlap may be out of date: the OneDrive folder may have been
+    // moved out since. Without this the sync that would notice never starts.
+    // Never recheck when a candidate is supplied: the migration candidate check
+    // already holds the folder-binding lock.
+    const { sync, oneDriveMigration } = getWorkspaceProviders(workspaceId)
+    if (candidate || await sync.getActiveProviderId() !== 'onedrive') throw error
+    try { await oneDriveMigration.recheckOneDriveFolder(BLOCKED_RECHECK_MS) } catch { throw error }
+    await checkDistinctNotebook(workspaceId)
+  }
+}
+
+const checkDistinctNotebook = async (workspaceId: string, candidate?: NotebookCandidate) => {
   const provider = await getWorkspaceProviders(workspaceId).sync.getActiveProviderId()
   if (!provider) return
   const stored = await readNotebookIdentity(workspaceId, provider)
@@ -470,6 +492,23 @@ export const assertWorkspaceCanSync = async (workspaceId: string, relayProvider?
   await assertDistinctNotebook(workspaceId, candidate)
 }
 setWorkspaceSyncGate(assertWorkspaceCanSync)
+
+setOneDrivePeers(async (workspaceId) => {
+  const peers: OneDrivePeer[] = []
+  for (const id of await otherWorkspaceIds(workspaceId)) {
+    const { oneDriveGraph, oneDriveState, sync } = getWorkspaceProviders(id)
+    if (await sync.getActiveProviderId() !== 'onedrive') continue
+    const { connected, folderId, accountId } = await oneDriveState.getOneDriveState()
+    if (!folderId) continue
+    peers.push({
+      folder: folderId,
+      account: accountId,
+      getItem: connected ? oneDriveGraph.getItem : null,
+      saveAncestors: (ancestry: FolderAncestry) => oneDriveState.saveOneDriveAncestors(folderId, ancestry),
+    })
+  }
+  return peers
+})
 
 // Team notes are shared, so an AIT Team notebook with no sync binding and no
 // notes takes none. Checked when a write lands, not when it was requested:

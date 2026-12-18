@@ -1,6 +1,8 @@
 import { teamNotebookDefault } from './deploymentPolicy'
 import type { AgentAccessWorkspaceRole } from './agentAccess'
+import type { OnboardingBinding } from './agentAccessOnboarding'
 import { DEFAULT_ONEDRIVE_PATH } from './oneDriveGraphApi'
+import type { SyncProviderId } from './syncState'
 import { workspaceIdForRole } from './workspaceRegistry'
 import { getWorkspaceProviders, useWorkspaceStore } from './workspaceRuntime'
 
@@ -9,6 +11,11 @@ import { getWorkspaceProviders, useWorkspaceStore } from './workspaceRuntime'
 const SETUP_KEY = 'rivolo.workspace.onedrive-setup'
 export const PERSONAL_ONEDRIVE_FOLDER = DEFAULT_ONEDRIVE_PATH
 
+type WorkspaceSnapshot = {
+  targetGeneration: number
+  activeProvider: SyncProviderId | null
+}
+
 type SetupRequest = {
   personalId: string | null
   team: { id: string; folder: string } | null
@@ -16,7 +23,17 @@ type SetupRequest = {
 
 // The request belongs to the sign-in that made it, by its OAuth state, so a
 // later sign-in from Settings in the same tab cannot complete a cancelled setup.
-type StoredRequest = SetupRequest & { oauthState: string }
+type StoredRequest = SetupRequest & {
+  oauthState: string
+  snapshots?: Record<string, WorkspaceSnapshot>
+}
+
+const isValidSnapshot = (value: unknown): value is WorkspaceSnapshot => {
+  if (!value || typeof value !== 'object') return false
+  const entry = value as Partial<WorkspaceSnapshot>
+  return typeof entry.targetGeneration === 'number' && Number.isFinite(entry.targetGeneration) &&
+    (entry.activeProvider === null || entry.activeProvider === 'dropbox' || entry.activeProvider === 'google-drive' || entry.activeProvider === 'onedrive')
+}
 
 const readRequest = (): StoredRequest | null => {
   try {
@@ -24,10 +41,17 @@ const readRequest = (): StoredRequest | null => {
     if (!raw) return null
     const value = JSON.parse(raw) as Partial<StoredRequest>
     if (typeof value.oauthState !== 'string' || !value.oauthState) return null
+    const snapshots: Record<string, WorkspaceSnapshot> = {}
+    if (value.snapshots && typeof value.snapshots === 'object') {
+      for (const [id, entry] of Object.entries(value.snapshots)) {
+        if (isValidSnapshot(entry)) snapshots[id] = entry
+      }
+    }
     return {
       oauthState: value.oauthState,
       personalId: typeof value.personalId === 'string' ? value.personalId : null,
       team: value.team && typeof value.team.id === 'string' && typeof value.team.folder === 'string' ? value.team : null,
+      snapshots,
     }
   } catch {
     return null
@@ -74,10 +98,21 @@ export const startOneDriveSetup = async (startingWorkspaceId?: string) => {
   if (request.team && request.team.id === signInId) {
     await getWorkspaceProviders(request.team.id).oneDriveState.updateOneDriveFilePath(request.team.folder)
   }
+  // Snapshot every covered workspace after applying initial paths so changes
+  // made while Microsoft sign-in is open stop stale completion or binding.
+  const snapshots: Record<string, WorkspaceSnapshot> = {}
+  for (const id of covered) {
+    const providers = getWorkspaceProviders(id)
+    const [state, activeProvider] = await Promise.all([
+      providers.oneDriveState.getOneDriveState(),
+      providers.sync.getActiveProviderId(),
+    ])
+    snapshots[id] = { targetGeneration: state.targetGeneration, activeProvider }
+  }
   try {
     await getWorkspaceProviders(signInId).oneDriveAuth.startOneDriveAuth((oauthState) => {
       try {
-        window.sessionStorage.setItem(SETUP_KEY, JSON.stringify({ ...request, oauthState }))
+        window.sessionStorage.setItem(SETUP_KEY, JSON.stringify({ ...request, oauthState, snapshots }))
       } catch {
         // The sign-in still connects the workspace that starts it.
       }
@@ -115,40 +150,80 @@ const otherRequested = (request: StoredRequest, signedInWorkspaceId: string) => 
   ...(request.team && request.team.id !== signedInWorkspaceId ? [request.team] : []),
 ]
 
+const workspaceUnchanged = async (workspaceId: string, snapshot?: WorkspaceSnapshot) => {
+  const providers = getWorkspaceProviders(workspaceId)
+  const [activeProvider, state] = await Promise.all([
+    providers.sync.getActiveProviderId(),
+    providers.oneDriveState.getOneDriveState(),
+  ])
+  if (activeProvider !== (snapshot?.activeProvider ?? null)) return false
+  if (snapshot && state.targetGeneration !== snapshot.targetGeneration) return false
+  return true
+}
+
 // Before the code exchange: the other workspaces this sign-in also connects.
-// Each gets its own copy of the sign-in.
+// Each gets its own copy of the sign-in only if its sync state is unchanged.
 export const oneDriveSetupConnections = async (signedInWorkspaceId: string, oauthState: string | null) => {
   const request = matchingRequest(oauthState)
   if (!request) return []
   const ids: string[] = []
   for (const other of otherRequested(request, signedInWorkspaceId)) {
-    if (!(await getWorkspaceProviders(other.id).sync.getActiveProviderId())) ids.push(other.id)
+    if (await workspaceUnchanged(other.id, request.snapshots?.[other.id])) ids.push(other.id)
   }
   return ids
 }
 
 // After the sign-in completed into one workspace and its copy reached the
-// other, bind that one to the same account. Returns whether a setup was in
-// progress. `alsoConnected` lists the workspaces whose empty slot received
-// this sign-in; one that connected on its own meanwhile keeps its own.
-export const finishOneDriveSetup = async (signedInWorkspaceId: string, oauthState: string | null, alsoConnected: string[] = []) => {
+// other, bind that one to the same account. Returns the exact onboarding
+// consent bindings established by this sign-in, or null when no matching setup
+// was in progress. Workspaces skipped by `alsoConnected` or changed meanwhile
+// keep their own settings and are excluded from onboarding.
+export const finishOneDriveSetup = async (
+  signedInWorkspaceId: string,
+  oauthState: string | null,
+  alsoConnected: string[] = [],
+  expectedGeneration?: number,
+): Promise<OnboardingBinding[] | null> => {
   const request = matchingRequest(oauthState)
   discardOneDriveSetup()
-  if (!request) return false
+  if (!request) return null
   const signedIn = await getWorkspaceProviders(signedInWorkspaceId).oneDriveState.getOneDriveState()
-  if (!signedIn.connected || !signedIn.accountId) return true
+  if (!signedIn.connected || !signedIn.accountId) return []
+  if (expectedGeneration !== undefined && signedIn.targetGeneration !== expectedGeneration) return []
+  const bindings: OnboardingBinding[] = []
+  const signedInRole: AgentAccessWorkspaceRole | null =
+    request.personalId === signedInWorkspaceId
+      ? 'personal'
+      : request.team?.id === signedInWorkspaceId
+        ? 'team'
+        : null
+  if (signedInRole) {
+    bindings.push({
+      role: signedInRole,
+      workspaceId: signedInWorkspaceId,
+      accountId: signedIn.accountId,
+      targetGeneration: signedIn.targetGeneration,
+    })
+  }
   for (const other of otherRequested(request, signedInWorkspaceId)) {
     if (!alsoConnected.includes(other.id)) continue
+    if (!(await workspaceUnchanged(other.id, request.snapshots?.[other.id]))) continue
     const providers = getWorkspaceProviders(other.id)
-    if (await providers.sync.getActiveProviderId()) continue
     await providers.oneDriveState.updateOneDriveFilePath(other.folder)
-    await providers.oneDriveState.updateOneDriveState({
+    const bound = await providers.oneDriveState.updateOneDriveState({
       connected: true,
       accountId: signedIn.accountId,
       accountEmail: signedIn.accountEmail,
       accountName: signedIn.accountName,
     })
     await providers.sync.setActiveProviderId('onedrive')
+    const otherRole: AgentAccessWorkspaceRole = other.id === request.personalId ? 'personal' : 'team'
+    bindings.push({
+      role: otherRole,
+      workspaceId: other.id,
+      accountId: signedIn.accountId,
+      targetGeneration: bound.targetGeneration,
+    })
   }
-  return true
+  return bindings
 }
