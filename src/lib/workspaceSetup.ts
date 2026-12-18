@@ -1,5 +1,6 @@
 import { teamNotebookDefault } from './deploymentPolicy'
 import type { AgentAccessWorkspaceRole } from './agentAccess'
+import type { OnboardingBinding } from './agentAccessOnboarding'
 import { DEFAULT_ONEDRIVE_PATH } from './oneDriveGraphApi'
 import type { SyncProviderId } from './syncState'
 import { workspaceIdForRole } from './workspaceRegistry'
@@ -173,33 +174,56 @@ export const oneDriveSetupConnections = async (signedInWorkspaceId: string, oaut
 }
 
 // After the sign-in completed into one workspace and its copy reached the
-// other, bind that one to the same account. Returns whether a setup was in
-// progress. `alsoConnected` lists the workspaces whose empty slot received
-// this sign-in; one that changed meanwhile keeps its own settings.
+// other, bind that one to the same account. Returns the exact onboarding
+// consent bindings established by this sign-in, or null when no matching setup
+// was in progress. Workspaces skipped by `alsoConnected` or changed meanwhile
+// keep their own settings and are excluded from onboarding.
 export const finishOneDriveSetup = async (
   signedInWorkspaceId: string,
   oauthState: string | null,
   alsoConnected: string[] = [],
   expectedGeneration?: number,
-) => {
+): Promise<OnboardingBinding[] | null> => {
   const request = matchingRequest(oauthState)
   discardOneDriveSetup()
-  if (!request) return false
+  if (!request) return null
   const signedIn = await getWorkspaceProviders(signedInWorkspaceId).oneDriveState.getOneDriveState()
-  if (!signedIn.connected || !signedIn.accountId) return true
-  if (expectedGeneration !== undefined && signedIn.targetGeneration !== expectedGeneration) return true
+  if (!signedIn.connected || !signedIn.accountId) return []
+  if (expectedGeneration !== undefined && signedIn.targetGeneration !== expectedGeneration) return []
+  const bindings: OnboardingBinding[] = []
+  const signedInRole: AgentAccessWorkspaceRole | null =
+    request.personalId === signedInWorkspaceId
+      ? 'personal'
+      : request.team?.id === signedInWorkspaceId
+        ? 'team'
+        : null
+  if (signedInRole) {
+    bindings.push({
+      role: signedInRole,
+      workspaceId: signedInWorkspaceId,
+      accountId: signedIn.accountId,
+      targetGeneration: signedIn.targetGeneration,
+    })
+  }
   for (const other of otherRequested(request, signedInWorkspaceId)) {
     if (!alsoConnected.includes(other.id)) continue
     if (!(await workspaceUnchanged(other.id, request.snapshots?.[other.id]))) continue
     const providers = getWorkspaceProviders(other.id)
     await providers.oneDriveState.updateOneDriveFilePath(other.folder)
-    await providers.oneDriveState.updateOneDriveState({
+    const bound = await providers.oneDriveState.updateOneDriveState({
       connected: true,
       accountId: signedIn.accountId,
       accountEmail: signedIn.accountEmail,
       accountName: signedIn.accountName,
     })
     await providers.sync.setActiveProviderId('onedrive')
+    const otherRole: AgentAccessWorkspaceRole = other.id === request.personalId ? 'personal' : 'team'
+    bindings.push({
+      role: otherRole,
+      workspaceId: other.id,
+      accountId: signedIn.accountId,
+      targetGeneration: bound.targetGeneration,
+    })
   }
-  return true
+  return bindings
 }

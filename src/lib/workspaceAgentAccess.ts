@@ -21,6 +21,7 @@ export type WorkspaceAgentCandidate = {
   accountId: string | null
   accountLabel: string | null
   targetLabel: string | null
+  targetGeneration?: number | null
   daily: boolean
   dailyFolderId: string | null
   offlineReady: boolean
@@ -74,7 +75,9 @@ export const loadWorkspaceAgentCandidate = async (
     const folder = state.migrationStatus === 'complete' ? state.folderId : null
     const connected = state.connected
     const enableTarget: AgentAccessEnableTarget | null =
-      connected && folder ? { provider: 'onedrive', folder } : null
+      connected && folder && state.accountId
+        ? { provider: 'onedrive', folder, accountId: state.accountId }
+        : null
     return {
       role,
       workspaceId,
@@ -84,13 +87,14 @@ export const loadWorkspaceAgentCandidate = async (
       accountId: state.accountId,
       accountLabel: formatAccount(state.accountEmail, state.accountName),
       targetLabel: status.targetName ?? state.filePath ?? null,
+      targetGeneration: state.targetGeneration,
       daily: true,
       dailyFolderId: folder,
       offlineReady: Boolean(status.offlineReady),
       localDirty: Boolean(status.localDirty),
       enableTarget,
       ready: Boolean(enableTarget),
-      notReadyReason: !connected
+      notReadyReason: !connected || !state.accountId
         ? 'Reconnect OneDrive before including this notebook.'
         : !folder
           ? 'Sync OneDrive once so its daily notebook folder is ready.'

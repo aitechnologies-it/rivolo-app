@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   enableAgentAccess,
+  stageAgentAccessTarget,
   type AgentAccessProfile,
 } from './agentAccess'
 
@@ -67,5 +68,37 @@ describe('Agent access API', () => {
     await expect(
       enableAgentAccess({ provider: 'dropbox', path: '/inbox.md' }, 'Europe/Rome'),
     ).rejects.toThrow('Connect Dropbox to sync.')
+  })
+
+  it('includes accountId when enabling or staging OneDrive Agent access', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ enabled: true, staged: true, profile }), { status: 200 }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await enableAgentAccess(
+      { provider: 'onedrive', folder: '/drives/d/items/notebook', accountId: 'ms-account-1' },
+      'Europe/Rome',
+    )
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({
+      timeZone: 'Europe/Rome',
+      accountId: 'ms-account-1',
+      target: { folder: '/drives/d/items/notebook' },
+    })
+
+    await stageAgentAccessTarget(
+      { provider: 'onedrive', folder: '/drives/d/items/team', accountId: 'ms-account-2' },
+      'Europe/Rome',
+      'team-ws',
+      '00000000-0000-4000-8000-000000000099',
+      'team',
+    )
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).toEqual({
+      timeZone: 'Europe/Rome',
+      accountId: 'ms-account-2',
+      target: { folder: '/drives/d/items/team' },
+      setupTransactionId: '00000000-0000-4000-8000-000000000099',
+      workspaceRole: 'team',
+    })
   })
 })

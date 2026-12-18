@@ -16,6 +16,13 @@ import {
 } from './agentAccessOnboarding'
 import type { WorkspaceAgentCandidate } from './workspaceAgentAccess'
 
+const binding = (role: 'personal' | 'team', targetGeneration = 1, accountId = 'account') => ({
+  role,
+  workspaceId: `${role}-workspace`,
+  accountId,
+  targetGeneration,
+})
+
 const candidate = (
   role: 'personal' | 'team',
   overrides: Partial<WorkspaceAgentCandidate> = {},
@@ -28,11 +35,12 @@ const candidate = (
   accountId: 'account',
   accountLabel: 'Person',
   targetLabel: '/Rivolo',
+  targetGeneration: 1,
   daily: true,
   dailyFolderId: '/drives/one/items/folder',
   offlineReady: false,
   localDirty: false,
-  enableTarget: { provider: 'onedrive', folder: '/drives/one/items/folder' },
+  enableTarget: { provider: 'onedrive', folder: '/drives/one/items/folder', accountId: 'account' },
   ready: true,
   notReadyReason: null,
   ...overrides,
@@ -49,8 +57,8 @@ describe('Agent access during first-run setup', () => {
     vi.useRealTimers()
   })
 
-  it('keeps the roles the sign-in set up until each is settled', () => {
-    requestOnboardingAgentAccess(['personal', 'team'])
+  it('keeps the bound workspaces the sign-in set up until each is settled', () => {
+    requestOnboardingAgentAccess([binding('personal'), binding('team')])
     expect(pendingOnboardingRoles()).toEqual(['personal', 'team'])
 
     settleOnboardingAgentAccess(['personal'])
@@ -60,8 +68,8 @@ describe('Agent access during first-run setup', () => {
     expect(onboardingRequest()).toBeNull()
   })
 
-  it('enables only ready notebooks and waits for the others', () => {
-    const plan = planOnboardingAgentEnable(['personal', 'team'], {
+  it('enables only ready matching notebooks, waits for unready ones, and marks changed targets stale', () => {
+    const plan = planOnboardingAgentEnable([binding('personal'), binding('team')], {
       personal: candidate('personal'),
       team: candidate('team', {
         ready: false,
@@ -75,25 +83,42 @@ describe('Agent access during first-run setup', () => {
       {
         role: 'personal',
         workspaceId: 'personal-workspace',
-        target: { provider: 'onedrive', folder: '/drives/one/items/folder' },
+        target: { provider: 'onedrive', folder: '/drives/one/items/folder', accountId: 'account' },
+        binding: binding('personal'),
       },
     ])
     expect(plan.waiting).toEqual(['team'])
+    expect(plan.stale).toEqual([])
 
-    // A disconnected workspace may simply have an expired sign-in: it waits
-    // instead of dropping the request.
-    const disconnected = planOnboardingAgentEnable(['team'], {
-      personal: candidate('personal'),
-      team: candidate('team', { connected: false, ready: false, enableTarget: null }),
+    const changed = planOnboardingAgentEnable([binding('personal'), binding('team')], {
+      personal: candidate('personal', { targetGeneration: 2 }),
+      team: candidate('team', { accountId: 'other-account' }),
     })
-    expect(disconnected.enable).toEqual([])
-    expect(disconnected.waiting).toEqual(['team'])
+    expect(changed.enable).toEqual([])
+    expect(changed.waiting).toEqual([])
+    expect(changed.stale).toEqual(['personal', 'team'])
   })
 
-  it('reports a request older than two days as expired and keeps its roles', () => {
+  it('rejects and clears legacy role-only pending and failure records lacking bindings', () => {
+    window.localStorage.setItem(
+      'rivolo.agent-access.onboarding',
+      JSON.stringify({ roles: ['personal', 'team'], startedAt: Date.now() }),
+    )
+    expect(onboardingRequest()).toBeNull()
+    expect(window.localStorage.getItem('rivolo.agent-access.onboarding')).toBeNull()
+
+    window.localStorage.setItem(
+      'rivolo.agent-access.onboarding-failure',
+      JSON.stringify({ roles: ['personal'], code: 'TIMEOUT', message: 'Legacy failure', at: Date.now() }),
+    )
+    expect(onboardingAgentFailure()).toBeNull()
+    expect(window.localStorage.getItem('rivolo.agent-access.onboarding-failure')).toBeNull()
+  })
+
+  it('reports a request older than two days as expired and keeps its bindings', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-01T09:00:00.000Z'))
-    requestOnboardingAgentAccess(['personal'])
+    requestOnboardingAgentAccess([binding('personal')])
 
     vi.setSystemTime(new Date('2026-12-02T09:00:00.000Z'))
     expect(onboardingRequest()?.expired).toBe(false)
@@ -101,45 +126,42 @@ describe('Agent access during first-run setup', () => {
     vi.setSystemTime(new Date('2026-12-04T09:00:01.000Z'))
     const expired = onboardingRequest()
     expect(expired?.expired).toBe(true)
-    // The owner of the request decides what to report; nothing is dropped here.
     expect(expired?.roles).toEqual(['personal'])
   })
 
-  it('stores a failure until it is cleared or retried', () => {
-    requestOnboardingAgentAccess(['personal', 'team'])
+  it('stores a failure with its bindings until it is cleared or retried', () => {
+    requestOnboardingAgentAccess([binding('personal'), binding('team')])
     failOnboardingAgentAccess({
-      roles: ['team'],
+      bindings: [binding('team')],
       code: 'AUTH_REQUIRED',
       message: 'Reconnect OneDrive to finish turning on Agent access.',
     })
 
     expect(onboardingAgentFailure()).toMatchObject({
       roles: ['team'],
+      bindings: [binding('team')],
       code: 'AUTH_REQUIRED',
       message: 'Reconnect OneDrive to finish turning on Agent access.',
     })
 
     dismissOnboardingAgentFailureForSession()
     expect(onboardingAgentFailureDismissed()).toBe(true)
-    // Hiding it for the session keeps the record for Settings and the next visit.
     expect(onboardingAgentFailure()).not.toBeNull()
 
     clearOnboardingAgentFailure()
     expect(onboardingAgentFailure()).toBeNull()
 
-    failOnboardingAgentAccess({ roles: ['team'], message: 'The request did not complete.' })
-    requestOnboardingAgentAccess(['team'])
+    failOnboardingAgentAccess({ bindings: [binding('team')], message: 'The request did not complete.' })
+    requestOnboardingAgentAccess([binding('team')])
     expect(onboardingAgentFailure()).toBeNull()
     expect(onboardingAgentFailureDismissed()).toBe(false)
   })
 
-  it('a retry after a reload reopens the request and clears the failure', () => {
-    requestOnboardingAgentAccess(['personal'])
-    // The first visit settled the role after a reconnect failure, so the next
-    // visit has no pending request when the card is shown.
+  it('a retry after a reload reopens the request with original bindings and clears the failure', () => {
+    requestOnboardingAgentAccess([binding('personal', 3, 'alice')])
     settleOnboardingAgentAccess(['personal'])
     failOnboardingAgentAccess({
-      roles: ['personal'],
+      bindings: [binding('personal', 3, 'alice')],
       code: 'AUTH_REQUIRED',
       message: 'Reconnect OneDrive, then try again.',
     })
@@ -150,18 +172,18 @@ describe('Agent access during first-run setup', () => {
     retryOnboardingAgentAccess()
 
     window.removeEventListener(AGENT_ACCESS_ONBOARDING_RETRY_EVENT, listener)
-    expect(pendingOnboardingRoles()).toEqual(['personal'])
+    expect(onboardingRequest()?.bindings).toEqual([binding('personal', 3, 'alice')])
     expect(onboardingAgentFailure()).toBeNull()
     expect(seen).toContain(AGENT_ACCESS_ONBOARDING_RETRY_EVENT)
   })
 
   it('stops waiting for a notebook the user turned off in Settings', () => {
-    requestOnboardingAgentAccess(['personal', 'team'])
+    requestOnboardingAgentAccess([binding('personal'), binding('team')])
 
     cancelOnboardingAgentAccess(['personal'])
     expect(pendingOnboardingRoles()).toEqual(['team'])
 
-    failOnboardingAgentAccess({ roles: ['team'], message: 'The request did not complete.' })
+    failOnboardingAgentAccess({ bindings: [binding('team')], message: 'The request did not complete.' })
     cancelOnboardingAgentAccess()
     expect(pendingOnboardingRoles()).toEqual([])
     expect(onboardingAgentFailure()).toBeNull()

@@ -58,28 +58,67 @@ const removeItem = (key: string) => {
 const isRole = (value: unknown): value is AgentAccessWorkspaceRole =>
   value === 'personal' || value === 'team'
 
-const rolesFrom = (value: unknown): AgentAccessWorkspaceRole[] =>
-  Array.isArray(value) ? [...new Set(value.filter(isRole))] : []
+export type OnboardingBinding = {
+  role: AgentAccessWorkspaceRole
+  workspaceId: string
+  accountId: string
+  targetGeneration: number
+}
+
+const isValidBinding = (value: unknown): value is OnboardingBinding => {
+  if (!value || typeof value !== 'object') return false
+  const entry = value as Partial<OnboardingBinding>
+  return (
+    isRole(entry.role) &&
+    typeof entry.workspaceId === 'string' && entry.workspaceId.length > 0 &&
+    typeof entry.accountId === 'string' && entry.accountId.length > 0 &&
+    typeof entry.targetGeneration === 'number' && Number.isFinite(entry.targetGeneration)
+  )
+}
+
+const bindingsFrom = (value: unknown): OnboardingBinding[] => {
+  if (!Array.isArray(value)) return []
+  const seen = new Set<AgentAccessWorkspaceRole>()
+  const result: OnboardingBinding[] = []
+  for (const item of value) {
+    if (!isValidBinding(item) || seen.has(item.role)) continue
+    seen.add(item.role)
+    result.push({
+      role: item.role,
+      workspaceId: item.workspaceId,
+      accountId: item.accountId,
+      targetGeneration: item.targetGeneration,
+    })
+  }
+  return result
+}
 
 export type OnboardingRequest = {
   roles: AgentAccessWorkspaceRole[]
+  bindings: OnboardingBinding[]
   startedAt: number
   expired: boolean
 }
 
 export type OnboardingFailure = {
   roles: AgentAccessWorkspaceRole[]
+  bindings: OnboardingBinding[]
   code: string | null
   message: string
   at: number
 }
 
-// Records what the first-run sign-in set up, so the app can enable those
-// notebooks once their daily folder exists.
-export const requestOnboardingAgentAccess = (roles: AgentAccessWorkspaceRole[]) => {
-  const unique = rolesFrom(roles)
+// Records the exact workspaces bound by the first-run sign-in, including each
+// workspace's account and targetGeneration so changed or skipped targets can
+// never be enabled automatically.
+export const requestOnboardingAgentAccess = (bindings: OnboardingBinding[]) => {
+  const unique = bindingsFrom(bindings)
   if (!unique.length) return
-  writeJson(PENDING_KEY, { roles: unique, startedAt: Date.now() })
+  writeJson(PENDING_KEY, {
+    roles: unique.map((binding) => binding.role),
+    bindings: unique,
+    startedAt: Date.now(),
+  })
   removeItem(FAILURE_KEY)
   try {
     sessionStore()?.removeItem(DISMISSED_KEY)
@@ -89,11 +128,21 @@ export const requestOnboardingAgentAccess = (roles: AgentAccessWorkspaceRole[]) 
 }
 
 export const onboardingRequest = (): OnboardingRequest | null => {
-  const value = readJson<{ roles?: unknown; startedAt?: unknown }>(PENDING_KEY)
-  const roles = rolesFrom(value?.roles)
-  if (!roles.length) return null
-  const startedAt = typeof value?.startedAt === 'number' ? value.startedAt : Date.now()
-  return { roles, startedAt, expired: Date.now() - startedAt > REQUEST_TTL_MS }
+  const value = readJson<{ bindings?: unknown; startedAt?: unknown }>(PENDING_KEY)
+  if (!value) return null
+  const bindings = bindingsFrom(value.bindings)
+  if (!bindings.length) {
+    // Reject legacy role-only records that lack verified workspace/account/generation bindings.
+    removeItem(PENDING_KEY)
+    return null
+  }
+  const startedAt = typeof value.startedAt === 'number' ? value.startedAt : Date.now()
+  return {
+    roles: bindings.map((binding) => binding.role),
+    bindings,
+    startedAt,
+    expired: Date.now() - startedAt > REQUEST_TTL_MS,
+  }
 }
 
 export const pendingOnboardingRoles = (): AgentAccessWorkspaceRole[] =>
@@ -103,45 +152,73 @@ export type OnboardingEnableSelection = {
   role: AgentAccessWorkspaceRole
   workspaceId: string
   target: AgentAccessEnableTarget
+  binding: OnboardingBinding
 }
 
 export type OnboardingEnablePlan = {
   enable: OnboardingEnableSelection[]
   waiting: AgentAccessWorkspaceRole[]
+  stale: AgentAccessWorkspaceRole[]
 }
 
-// A notebook that is not ready yet waits, including one whose connection has
-// expired: that is temporary and must not drop the request.
+export const matchesOnboardingBinding = (
+  binding: OnboardingBinding,
+  candidate: WorkspaceAgentCandidate | undefined,
+): boolean => {
+  if (!candidate) return false
+  if (candidate.workspaceId !== binding.workspaceId) return false
+  if (candidate.provider !== 'onedrive') return false
+  if (candidate.accountId !== binding.accountId) return false
+  if (candidate.targetGeneration !== binding.targetGeneration) return false
+  return true
+}
+
+// Only notebooks whose workspace, account, and targetGeneration still match
+// the original first-run sign-in remain eligible. Changed targets become stale
+// and are dropped rather than enabled automatically.
 export const planOnboardingAgentEnable = (
-  roles: AgentAccessWorkspaceRole[],
+  bindings: OnboardingBinding[],
   candidates: Record<AgentAccessWorkspaceRole, WorkspaceAgentCandidate>,
 ): OnboardingEnablePlan => {
-  const plan: OnboardingEnablePlan = { enable: [], waiting: [] }
-  for (const role of roles) {
-    const candidate = candidates[role]
+  const plan: OnboardingEnablePlan = { enable: [], waiting: [], stale: [] }
+  for (const binding of bindings) {
+    const candidate = candidates[binding.role]
+    if (!matchesOnboardingBinding(binding, candidate)) {
+      plan.stale.push(binding.role)
+      continue
+    }
     if (candidate.ready && candidate.enableTarget) {
-      plan.enable.push({ role, workspaceId: candidate.workspaceId, target: candidate.enableTarget })
+      plan.enable.push({
+        role: binding.role,
+        workspaceId: candidate.workspaceId,
+        target: candidate.enableTarget,
+        binding,
+      })
     } else {
-      plan.waiting.push(role)
+      plan.waiting.push(binding.role)
     }
   }
   return plan
 }
 
-// An enabled or reported role is settled; only a role still waiting for its
-// notebook stays in the request.
+// An enabled, stale, or reported role is settled; only a role still waiting
+// for its notebook stays in the request.
 export const settleOnboardingAgentAccess = (roles: AgentAccessWorkspaceRole[]) => {
-  const pending = readJson<{ roles?: unknown; startedAt?: unknown }>(PENDING_KEY)
-  const current = rolesFrom(pending?.roles)
-  if (!current.length) return
+  const pending = readJson<{ bindings?: unknown; startedAt?: unknown }>(PENDING_KEY)
+  const current = bindingsFrom(pending?.bindings)
+  if (!current.length) {
+    if (pending) removeItem(PENDING_KEY)
+    return
+  }
   const settled = new Set(roles)
-  const remaining = current.filter((role) => !settled.has(role))
+  const remaining = current.filter((binding) => !settled.has(binding.role))
   if (!remaining.length) {
     removeItem(PENDING_KEY)
     return
   }
   writeJson(PENDING_KEY, {
-    roles: remaining,
+    roles: remaining.map((binding) => binding.role),
+    bindings: remaining,
     startedAt: typeof pending?.startedAt === 'number' ? pending.startedAt : Date.now(),
   })
 }
@@ -162,16 +239,17 @@ export const cancelOnboardingAgentAccess = (roles?: AgentAccessWorkspaceRole[]) 
 }
 
 // A failure is reported, not retried silently: the notice names the notebook
-// and offers a retry, and it returns on the next visit until resolved.
+// and offers a retry bound to the original sign-in targets.
 export const failOnboardingAgentAccess = (failure: {
-  roles: AgentAccessWorkspaceRole[]
+  bindings: OnboardingBinding[]
   code?: string | null
   message: string
 }) => {
-  const roles = rolesFrom(failure.roles)
-  if (!roles.length) return
+  const bindings = bindingsFrom(failure.bindings)
+  if (!bindings.length) return
   writeJson(FAILURE_KEY, {
-    roles,
+    roles: bindings.map((binding) => binding.role),
+    bindings,
     code: failure.code ?? null,
     message: failure.message,
     at: Date.now(),
@@ -185,10 +263,16 @@ export const failOnboardingAgentAccess = (failure: {
 
 export const onboardingAgentFailure = (): OnboardingFailure | null => {
   const value = readJson<Partial<OnboardingFailure>>(FAILURE_KEY)
-  const roles = rolesFrom(value?.roles)
-  if (!roles.length || typeof value?.message !== 'string') return null
+  if (!value) return null
+  const bindings = bindingsFrom(value.bindings)
+  if (!bindings.length || typeof value.message !== 'string') {
+    // Reject legacy role-only failure records lacking consent bindings.
+    removeItem(FAILURE_KEY)
+    return null
+  }
   return {
-    roles,
+    roles: bindings.map((binding) => binding.role),
+    bindings,
     code: typeof value.code === 'string' ? value.code : null,
     message: value.message,
     at: typeof value.at === 'number' ? value.at : Date.now(),
@@ -213,12 +297,12 @@ export const onboardingAgentFailureDismissed = () => {
   }
 }
 
-// Retrying reopens the request for the failed notebooks.
+// Retrying reopens the request with the original consent bindings.
 export const retryOnboardingAgentAccess = () => {
   const failure = onboardingAgentFailure()
   if (!failure) return
   clearOnboardingAgentFailure()
-  requestOnboardingAgentAccess(failure.roles)
+  requestOnboardingAgentAccess(failure.bindings)
   window.dispatchEvent(new Event(AGENT_ACCESS_ONBOARDING_RETRY_EVENT))
   window.dispatchEvent(new Event(AGENT_ACCESS_ONBOARDING_EVENT))
 }

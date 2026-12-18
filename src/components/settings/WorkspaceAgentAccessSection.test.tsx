@@ -63,7 +63,7 @@ const readyTeam: WorkspaceAgentCandidate = {
   dailyFolderId: '/drives/d/items/team',
   offlineReady: true,
   localDirty: false,
-  enableTarget: { provider: 'onedrive', folder: '/drives/d/items/team' },
+  enableTarget: { provider: 'onedrive', folder: '/drives/d/items/team', accountId: 'ms-team' },
   ready: true,
   notReadyReason: null,
 }
@@ -110,7 +110,7 @@ describe('WorkspaceAgentAccessSection', () => {
     vi.unstubAllGlobals()
   })
 
-  it('shows both synced notebooks and approves both in one step', async () => {
+  it('starts unchecked and approves only explicitly selected notebooks', async () => {
     render(
       <WorkspaceAgentAccessSection
         {...baseProps}
@@ -120,11 +120,75 @@ describe('WorkspaceAgentAccessSection', () => {
 
     expect(screen.getByText('Dropbox · personal@example.test · /personal.md')).toBeVisible()
     expect(screen.getByText('OneDrive · ari@aitechnologies.it · AIT Notes')).toBeVisible()
-    expect(screen.getByLabelText('Include Personal in Agent access')).toBeChecked()
-    expect(screen.getByLabelText('Include Team in Agent access')).toBeChecked()
+    const personalCheckbox = screen.getByLabelText('Include Personal in Agent access')
+    const teamCheckbox = screen.getByLabelText('Include Team in Agent access')
+    expect(personalCheckbox).not.toBeChecked()
+    expect(teamCheckbox).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Enable Agent access' })).toBeDisabled()
 
+    await userEvent.click(personalCheckbox)
+    await userEvent.click(teamCheckbox)
     await userEvent.click(screen.getByRole('button', { name: 'Enable Agent access' }))
     expect(baseProps.onEnableSelected).toHaveBeenCalledExactlyOnceWith(['personal', 'team'])
+  })
+
+  it('clears chosen roles on enable or unready and hides Retry when the selection changes', async () => {
+    const failure = {
+      requestedRoles: ['personal', 'team'] as ('personal' | 'team')[],
+      role: 'team' as const,
+      provider: 'onedrive' as const,
+      message: 'OneDrive access expired.',
+      needsReconnect: true,
+    }
+    const disabledView = { state: 'disabled' as const, profile: null, connectionId: null, members: [] as [], message: null }
+    const { rerender } = render(
+      <WorkspaceAgentAccessSection
+        {...baseProps}
+        setupFailure={failure}
+        view={disabledView}
+      />,
+    )
+
+    // With nothing checked, Retry must stay hidden so a click cannot grant unchecked access.
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByLabelText('Include Personal in Agent access'))
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByLabelText('Include Team in Agent access'))
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
+
+    // Unchecking Team hides Retry again.
+    await userEvent.click(screen.getByLabelText('Include Team in Agent access'))
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+
+    // Becoming unready prunes a previously chosen role.
+    rerender(
+      <WorkspaceAgentAccessSection
+        {...baseProps}
+        candidates={{ personal: { ...readyPersonal, ready: false }, team: readyTeam }}
+        view={disabledView}
+      />,
+    )
+    rerender(<WorkspaceAgentAccessSection {...baseProps} view={disabledView} />)
+    expect(screen.getByLabelText('Include Personal in Agent access')).not.toBeChecked()
+
+    // Switching to enabled clears chosen roles so a subsequent disable starts unchecked.
+    await userEvent.click(screen.getByLabelText('Include Personal in Agent access'))
+    expect(screen.getByLabelText('Include Personal in Agent access')).toBeChecked()
+    rerender(
+      <WorkspaceAgentAccessSection
+        {...baseProps}
+        view={{
+          state: 'enabled',
+          mode: 'connection',
+          connectionId: 'conn-1',
+          profile: personalProfile,
+          members: [{ role: 'personal', profile: personalProfile }],
+          message: null,
+        }}
+      />,
+    )
+    rerender(<WorkspaceAgentAccessSection {...baseProps} view={disabledView} />)
+    expect(screen.getByLabelText('Include Personal in Agent access')).not.toBeChecked()
   })
 
   it('enables Team alone when Personal is kept on the device only', async () => {
@@ -137,10 +201,12 @@ describe('WorkspaceAgentAccessSection', () => {
     )
 
     expect(screen.getByLabelText('Include Personal in Agent access')).toBeDisabled()
+    expect(screen.getByLabelText('Include Team in Agent access')).not.toBeChecked()
     expect(screen.getByText(/Kept on this device only/)).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Connect Personal' }))
     expect(baseProps.onOpenWorkspaceSync).toHaveBeenCalledExactlyOnceWith('personal')
 
+    await userEvent.click(screen.getByLabelText('Include Team in Agent access'))
     await userEvent.click(screen.getByRole('button', { name: 'Enable Agent access' }))
     expect(baseProps.onEnableSelected).toHaveBeenCalledExactlyOnceWith(['team'])
   })

@@ -74,7 +74,7 @@ export type AgentAccessViewState =
 export type AgentAccessEnableTarget =
   | { provider: 'dropbox'; path: string; dailyFolderId?: string }
   | { provider: 'google-drive'; fileId: string; dailyFolderId?: string }
-  | { provider: 'onedrive'; folder: string }
+  | { provider: 'onedrive'; folder: string; accountId: string }
 
 export type AgentAccessSetupStart = {
   transactionId: string
@@ -129,7 +129,7 @@ const enableRequestBody = (
       ? { timeZone, dailyFolderId: target.dailyFolderId, target: { path: target.path } }
       : target.provider === 'google-drive'
         ? { timeZone, dailyFolderId: target.dailyFolderId, target: { fileId: target.fileId } }
-        : { timeZone, target: { folder: target.folder } }
+        : { timeZone, accountId: target.accountId, target: { folder: target.folder } }
   return setup ? { ...base, ...setup } : base
 }
 

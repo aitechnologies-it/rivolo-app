@@ -85,7 +85,19 @@ export default function WorkspaceAgentAccessSection({
 }: WorkspaceAgentAccessSectionProps) {
   const headingId = useId()
   const [copyStatus, setCopyStatus] = useState<string | null>(null)
-  const [overrides, setOverrides] = useState<Partial<Record<AgentAccessWorkspaceRole, boolean>>>({})
+  // Explicit opt-in: workspaces start unchecked until the user chooses them.
+  const [chosenRoles, setChosenRoles] = useState<AgentAccessWorkspaceRole[]>([])
+  const [previousViewState, setPreviousViewState] = useState(view.state)
+  if (view.state !== previousViewState) {
+    setPreviousViewState(view.state)
+    if (view.state === 'enabled' && chosenRoles.length) setChosenRoles([])
+  }
+  const prunedRoles = candidates
+    ? chosenRoles.filter((role) => candidates[role].ready)
+    : chosenRoles
+  if (prunedRoles.length !== chosenRoles.length) {
+    setChosenRoles(prunedRoles)
+  }
 
   const activeMembersByRole = useMemo(() => {
     const map: Partial<Record<AgentAccessWorkspaceRole, AgentAccessMember>> = {}
@@ -106,7 +118,7 @@ export default function WorkspaceAgentAccessSection({
 
   const selectingInitialRoles = view.state === 'disabled'
   const needsWorkspaceSync = selectingInitialRoles && candidates && !ROLES.some(role => candidates[role].ready)
-  const selectedRoles = ROLES.filter((role) => candidates?.[role].ready && (overrides[role] ?? true))
+  const selectedRoles = ROLES.filter((role) => candidates?.[role].ready && chosenRoles.includes(role))
   const enabledRolesReady = enabledRoles.every((role) => candidates?.[role].ready)
   const hasChangedTarget = enabledRoles.some((role) => {
     const member = activeMembersByRole[role]
@@ -115,9 +127,14 @@ export default function WorkspaceAgentAccessSection({
   })
   const hasAddableWorkspace = enabledRoles.length > 0 &&
     ROLES.some((role) => !activeMembersByRole[role] && candidates?.[role].ready)
-  const canRetry = setupFailure &&
-    setupFailure.requestedRoles.every((role) => candidates?.[role].ready) &&
-    enabledRoles.every((role) => setupFailure.requestedRoles.includes(role))
+  const sameRoles = (left: readonly AgentAccessWorkspaceRole[], right: readonly AgentAccessWorkspaceRole[]) =>
+    left.length === right.length && left.every((role) => right.includes(role))
+  const canRetry = Boolean(
+    setupFailure &&
+      setupFailure.requestedRoles.every((role) => candidates?.[role].ready) &&
+      enabledRoles.every((role) => setupFailure.requestedRoles.includes(role)) &&
+      (!selectingInitialRoles || sameRoles(selectedRoles, setupFailure.requestedRoles)),
+  )
 
   const badgeLabel =
     view.state === 'loading'
@@ -312,7 +329,11 @@ export default function WorkspaceAgentAccessSection({
                         disabled={!candidate.ready || busy}
                         onChange={(event) => {
                           const checked = event.target.checked
-                          setOverrides((current) => ({ ...current, [role]: checked }))
+                          setChosenRoles((current) =>
+                            checked
+                              ? (current.includes(role) ? current : [...current, role])
+                              : current.filter((item) => item !== role),
+                          )
                         }}
                       />
                       {details}
@@ -378,7 +399,7 @@ export default function WorkspaceAgentAccessSection({
             </p>
           )}
           <div className="flex flex-wrap gap-2 pt-1">
-            {canRetry && (
+            {showSelectionControls && canRetry && (
               <button
                 type="button"
                 className={`${buttonSecondary} min-h-11`}

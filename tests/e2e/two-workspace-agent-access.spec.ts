@@ -173,15 +173,20 @@ test('Personal Dropbox + Team OneDrive: one setup, OAuth consent, single PAT, an
   const agentSection = page.locator('#settings-agent-access')
   const headerBadge = agentSection.locator('> div').first().locator('span').last()
   await expect(agentSection).toBeVisible()
-  await expect(agentSection.getByLabel('Include Personal in Agent access')).toBeChecked()
-  await expect(agentSection.getByLabel('Include Team in Agent access')).toBeChecked()
+  const personalCheckbox = agentSection.getByLabel('Include Personal in Agent access')
+  const teamCheckbox = agentSection.getByLabel('Include Team in Agent access')
+  await expect(personalCheckbox).not.toBeChecked()
+  await expect(teamCheckbox).not.toBeChecked()
+  await expect(agentSection.getByRole('button', { name: 'Enable Agent access', exact: true })).toBeDisabled()
 
   if (screenshotDir) {
     await agentSection.scrollIntoViewIfNeeded()
     await page.screenshot({ path: `${screenshotDir}/${testInfo.project.name}-mixed-before.png`, scale: 'css' })
   }
 
-  // Enable both notebooks in one step (keyboard on desktop, tap on mobile).
+  // Explicitly opt in both notebooks, then enable in one step (keyboard on desktop, tap on mobile).
+  await personalCheckbox.check()
+  await teamCheckbox.check()
   await activateButton(page, testInfo, 'Enable Agent access', agentSection)
   await expect(headerBadge).toHaveText('Personal & Team')
   await expect(agentSection.getByRole('checkbox')).toHaveCount(0)
@@ -385,7 +390,8 @@ test('Same-account OneDrive folders: two distinct profiles, same-date reads, and
   await page.getByRole('button', { name: 'Connect OneDrive', exact: true }).click()
   await expect(page).toHaveURL(/\/settings\?workspace=personal#settings-sync$/)
   await openAssistantSettings(page)
-  await expect(page.locator('#settings-agent-access').getByLabel('Include Personal in Agent access')).toBeChecked()
+  await expect(page.locator('#settings-agent-access').getByLabel('Include Personal in Agent access')).toBeEnabled()
+  await expect(page.locator('#settings-agent-access').getByLabel('Include Personal in Agent access')).not.toBeChecked()
 
   // Switch to Team and connect to OneDrive (/Team test notebook) under the same Microsoft account.
   await openWorkspaceSettings(page, 'Team')
@@ -403,8 +409,12 @@ test('Same-account OneDrive folders: two distinct profiles, same-date reads, and
   await openAssistantSettings(page)
   const agentSection = page.locator('#settings-agent-access')
   const headerBadge = agentSection.locator('> div').first().locator('span').last()
-  await expect(agentSection.getByLabel('Include Personal in Agent access')).toBeChecked()
-  await expect(agentSection.getByLabel('Include Team in Agent access')).toBeChecked()
+  const personalBox = agentSection.getByLabel('Include Personal in Agent access')
+  const teamBox = agentSection.getByLabel('Include Team in Agent access')
+  await expect(personalBox).not.toBeChecked()
+  await expect(teamBox).not.toBeChecked()
+  await personalBox.check()
+  await teamBox.check()
   await activateButton(page, testInfo, 'Enable Agent access', agentSection)
   await expect(headerBadge).toHaveText('Personal & Team')
   const tokenName = agentSection.getByRole('textbox', { name: 'Token name', exact: true })
